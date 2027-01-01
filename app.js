@@ -87,7 +87,7 @@ function study() {
     <form id="newtopic" class="row"><input class="grow" name="name" required placeholder="Nombre del tema (ej. 1. Diagnóstico)" aria-label="Nombre del tema"><input class="grow" name="pages" type="number" min="0" placeholder="Páginas" aria-label="Páginas"><button class="main">Añadir tema</button></form>
     <label class="row">Mostrar <select id="filter"><option value="">todos los temas</option>${PHASES.map(p => `<option value="${p}" ${filter === p ? 'selected' : ''}>pendientes de: ${p}</option>`).join('')}</select></label></section>` +
     `<section class="wide"><div class="tabla"><table><thead><tr><th>Tema</th><th>Págs.</th>${PHASES.map(p => `<th>${p}</th>`).join('')}<th>Dominio</th><th></th></tr></thead><tbody>` +
-    shown.map(t => `<tr><th><button data-a="rename" data-id="${t.id}" title="Renombrar">${esc(t.data.name)}</button></th><td>${esc(t.data.pages)}</td>
+    shown.map(t => `<tr><th><button data-a="rename" data-id="${t.id}" title="Renombrar">${esc(t.data.name)}</button></th><td><button class="topic-pages-edit" data-a="edit-topic-pages" data-id="${esc(t.id)}" aria-label="Editar páginas de ${esc(t.data.name)}" title="Editar número de páginas"><span>${esc(t.data.pages===undefined||t.data.pages===null||t.data.pages===''?'—':t.data.pages)}</span><span class="topic-pages-pencil" aria-hidden="true">✎</span></button></td>
       ${PHASES.map(p => { const v=advTestPhase(t,p),d=v.date; return `<td><button class="phase-tick ${d?'main':''}" aria-pressed="${!!d}" aria-label="${p}${v.auto?' (registro guardado)':''}" data-a="phase" data-id="${t.id}" data-p="${p}" ${v.auto?'disabled title="Completado mediante un registro anterior"':''}>${d ? '✓' : '○'}</button></td>`; }).join('')}
       <td><select data-level="${t.id}" aria-label="Dominio"><option value="0">–</option>${[1,2,3,4,5].map(n => `<option ${t.data.level === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
       <td><button data-a="deltopic" data-id="${t.id}" aria-label="Eliminar tema">✕</button></td></tr>`).join('') +
@@ -342,7 +342,52 @@ app.addEventListener('submit', e => {
   if (e.target.id === 'newevent') put(crypto.randomUUID(), 'event', {...f, date: day});
 });
 
-let gymEx = '';
+let gymEx = '', runEditId = '', runPBEdit = '';
+const RUN_PB_DISTANCES=[['1k','1 km',1],['5k','5 km',5],['10k','10 km',10],['half','Media maratón',21.1],['marathon','Maratón',42.2],['longest','Mayor distancia',null]];
+const RUN_TYPES=['Running normal','Tirada larga','Series','Carrera','Otro'];
+const runPBId=k=>'run-pb:'+k;
+const runPBDef=k=>RUN_PB_DISTANCES.find(x=>x[0]===k);
+const runPBManual=k=>{const r=items[runPBId(k)];return r?.kind==='run-pb'&&!r.deleted?r:null;};
+const runSeconds=r=>Math.round(Number(r.data.min)*60);
+function runTime(seconds){
+  if(!Number.isFinite(seconds)||seconds<=0)return 'sin marca';
+  const h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),ss=String(seconds%60).padStart(2,'0');
+  return h?h+':'+String(m).padStart(2,'0')+':'+ss:m+':'+ss;
+}
+function runPBResult(runs,k){
+  const def=runPBDef(k); if(!def)return {};
+  const distance=def[2], eligible=runs.filter(r=>Number.isFinite(+r.data.km)&&+r.data.km>0);
+  const automatic=k==='longest'?eligible.sort((a,b)=>+b.data.km-+a.data.km)[0]:eligible.filter(r=>Math.abs(+r.data.km-distance)<.01&&runSeconds(r)>0).sort((a,b)=>runSeconds(a)-runSeconds(b))[0];
+  const manual=runPBManual(k), autoValue=automatic?(k==='longest'?+automatic.data.km:runSeconds(automatic)):null, manualValue=manual?(k==='longest'?+manual.data.km:+manual.data.seconds):null;
+  const validManual=Number.isFinite(manualValue)&&manualValue>0;
+  const manualWins=validManual&&(autoValue===null||(k==='longest'?manualValue>=autoValue:manualValue<=autoValue));
+  return {automatic,manual,autoValue,manualValue,value:manualWins?manualValue:autoValue,source:manualWins?'manual':automatic?'run':'',date:manualWins?manual.data.date:automatic?.data.date};
+}
+const runPBText=(k,v)=>v===null||!Number.isFinite(v)||v<=0?'Sin marca':k==='longest'?decimalES(v)+' km':runTime(v);
+function runPBEditor(k,result){
+  const def=runPBDef(k),m=result.manual?.data||{},v=result.manual?result.manualValue:result.value;
+  const seconds=v||0;
+  return `<form id="run-pb-form" data-k="${k}" class="run-pb-form"><h3>${result.manual?'Editar':'Añadir'} marca manual · ${def[1]}</h3>
+    ${k==='longest'?`<label>Distancia (km)<input name="km" type="number" step="0.01" min="0.1" required value="${v||''}"></label>`:`<div class="run-pb-time-fields"><label>Horas<input name="h" type="number" min="0" step="1" value="${Math.floor(seconds/3600)}" required></label><label>Minutos<input name="m" type="number" min="0" max="59" step="1" value="${Math.floor(seconds%3600/60)}" required></label><label>Segundos<input name="s" type="number" min="0" max="59" step="1" value="${seconds%60}" required></label></div>`}
+    <label>Fecha de la marca (opcional)<input name="date" type="date" max="${today()}" value="${esc(m.date||(!result.manual?result.date:'')||'')}"></label><div class="row"><button class="main">Guardar marca</button><button type="button" data-a="run-pb-cancel">Cancelar</button></div></form>`;
+}
+function runPBView(runs){
+  return `<section class="run-pbs"><h2>Marcas personales</h2><p><small>Guarda tus marcas anteriores. Se mostrará la mejor entre la marca manual y tus carreras de esa distancia, sin sumar kilómetros extra a tus estadísticas.</small></p><div class="run-pb-list">${RUN_PB_DISTANCES.map(([k,n])=>{
+    const a=runPBResult(runs,k),date=a.date?es(a.date):'';
+    return `<article class="run-pb-item"><div class="run-pb-head"><div><strong>${n}</strong><small>${a.source==='manual'?'Marca manual':a.source==='run'?'Carrera registrada':'Sin marca guardada'}${date?' · '+esc(date):''}</small></div><b class="run-pb-value">${runPBText(k,a.value)}</b></div>
+      ${a.manual&&a.source==='run'?`<small>Marca manual: ${runPBText(k,a.manualValue)}</small>`:''}
+      ${a.automatic&&a.source==='manual'?`<small>Mejor carrera registrada: ${runPBText(k,a.autoValue)}</small>`:''}
+      <div class="row run-pb-actions"><button data-a="run-pb-edit" data-k="${k}">${a.manual?'Editar marca':'Añadir marca'}</button>${a.automatic?`<button data-a="run-edit" data-id="${esc(a.automatic.id)}">Editar carrera</button>`:''}${a.manual?`<button data-a="run-pb-delete" data-k="${k}" class="pomo-delete">Quitar manual</button>`:''}</div>
+      ${runPBEdit===k?runPBEditor(k,a):''}</article>`;
+  }).join('')}</div></section>`;
+}
+function runForm(t){
+  const er=items[runEditId]?.kind==='run'&&!items[runEditId].deleted?items[runEditId]:null,f=er?.data||{},types=[...new Set([...RUN_TYPES,...(f.type?[f.type]:[])])];
+  return `<form id="newrun" class="row" data-id="${esc(er?.id||'')}"><input class="grow" type="date" name="date" value="${esc(f.date||t)}" max="${t}" required aria-label="Fecha">
+    <input class="grow" type="number" step="0.01" min="0.1" name="km" required placeholder="Kilómetros" aria-label="Kilómetros" value="${esc(f.km??'')}"><input class="grow" type="number" step="0.01" min="0.01" name="min" required placeholder="Minutos (27,5 = 27:30)" aria-label="Minutos" value="${f.min===undefined?'':esc(Math.round(+f.min*100)/100)}">
+    <select name="type" aria-label="Tipo">${types.map(x=>`<option value="${esc(x)}" ${f.type===x?'selected':''}>${esc(x)}</option>`).join('')}</select><input class="grow" name="note" placeholder="Nota (opcional)" aria-label="Nota opcional" value="${esc(f.note||'')}"><button class="main">${er?'Guardar cambios':'Guardar'}</button>${er?'<button type="button" data-a="run-edit-cancel">Cancelar</button>':''}</form>`;
+}
+
 const byDate = kind => all(kind).sort((a, b) => b.data.date.localeCompare(a.data.date));
 const km = list => list.reduce((a, r) => a + r.data.km, 0).toFixed(1).replace('.', ',') + ' km';
 const pace = (min, k) => { const t = Math.round(min * 60 / k); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} min/km`; };
@@ -351,17 +396,12 @@ const del = (id, label = 'Eliminar') => `<button data-a="delsport" data-id="${id
 function sportView() {
   const runs = byDate('run'), sets = byDate('gym'), t = today(), mon = addDays(t, -weekday(t));
   const since = d => runs.filter(r => r.data.date >= d && r.data.date <= t);
-  const marks = [['1 km', 1], ['5 km', 5], ['10 km', 10], ['Media maratón', 21.1], ['Maratón', 42.2]].map(([n, k]) => {
-    const best = runs.filter(r => Math.abs(r.data.km - k) < .01).sort((a, b) => a.data.min - b.data.min)[0];
-    return `<li><span>${n}</span>${best ? clock(best.data.min * 60000) : 'sin marca'}</li>`; }).join('');
   const names = [...new Set(sets.map(x => x.data.ex))].sort();
   const last = sets.find(x => x.data.ex === gymEx && x.data.date < t);
   const mine = sets.filter(x => x.data.date === t);
   return `<section class="wide"><h2>Resumen</h2><p>Esta semana: ${km(since(mon))}. Este mes: ${km(since(t.slice(0, 7)))}. Este año: ${km(since(t.slice(0, 4)))}.<br>Carreras o rodajes: ${runs.length}. Días de gimnasio: ${new Set(sets.map(x => x.data.date)).size}.</p></section>
-  <section><h2>Registrar running</h2><form id="newrun" class="row"><input class="grow" type="date" name="date" value="${t}" max="${t}" required aria-label="Fecha">
-    <input class="grow" type="number" step="0.01" min="0.1" name="km" required placeholder="Kilómetros" aria-label="Kilómetros"><input class="grow" type="number" step="0.01" min="1" name="min" required placeholder="Minutos (27,5 = 27:30)" aria-label="Minutos">
-    <select name="type" aria-label="Tipo">${['Running normal','Tirada larga','Series','Carrera','Otro'].map(x => `<option>${x}</option>`).join('')}</select><input class="grow" name="note" placeholder="Nota (opcional)" aria-label="Nota opcional"><button class="main">Guardar</button></form>
-    <ul>${runs.slice(0, 8).map(r => `<li><span>${es(r.data.date)} ${String(r.data.km).replace('.', ',')} km, ${pace(r.data.min, r.data.km)} <small>${esc(r.data.type)} ${esc(r.data.note)}</small></span>${del(r.id)}</li>`).join('')}</ul></section>
+  <section id="running-form"><h2>${runEditId?'Editar actividad de running':'Registrar running'}</h2>${runForm(t)}
+    <ul>${runs.slice(0, 8).map(r => `<li><span>${es(r.data.date)} ${String(r.data.km).replace('.', ',')} km · ${runTime(runSeconds(r))}, ${pace(r.data.min, r.data.km)} <small>${esc(r.data.type)} ${esc(r.data.note)}</small></span><button data-a="run-edit" data-id="${esc(r.id)}" aria-label="Editar actividad de running">✎</button>${del(r.id)}</li>`).join('')}</ul></section>
   <section><h2>Gimnasio de hoy</h2><div class="row">${all('routine').map(r => `<button data-a="routine" data-id="${r.id}">${esc(r.data.name)}</button>${del(r.id, 'Eliminar rutina')}`).join('')}</div>
     ${(all('routine').find(r => r.data.name === routineName)?.data.ex || []).map(x => `<button data-a="pick" data-x="${esc(x)}">${mine.some(m => m.data.ex === x) ? '✓ ' : ''}${esc(x)}</button>`).join(' ')}
     <form id="newgym" class="row"><input class="grow" id="gymex" name="ex" list="exs" required placeholder="Ejercicio" aria-label="Ejercicio" value="${esc(gymEx)}"><datalist id="exs">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
@@ -370,7 +410,7 @@ function sportView() {
     <ul>${mine.map(x => `<li><span>${esc(x.data.ex)} <small>${esc(x.data.sets)}</small></span>${del(x.id)}</li>`).join('')}</ul>
     ${mine.length ? '<button data-a="saveroutine">Guardar lo de hoy como rutina</button>' : ''}
     <ul>${sets.filter(x => x.data.date < t).slice(0, 8).map(x => `<li><span>${es(x.data.date)} ${esc(x.data.ex)} <small>${esc(x.data.sets)}</small></span>${del(x.id)}</li>`).join('')}</ul></section>
-  <section><h2>Marcas personales</h2><ul>${marks}<li><span>Mayor distancia</span>${runs.length ? Math.max(...runs.map(r => r.data.km)) + ' km' : 'sin marca'}</li></ul></section>
+  ${runPBView(runs)}
   <section><h2>Próximas carreras</h2><form id="newrace" class="row"><input class="grow" name="name" required placeholder="Nombre" aria-label="Nombre"><input class="grow" type="date" name="date" required aria-label="Fecha"><input class="grow" name="goal" placeholder="Distancia y objetivo" aria-label="Distancia y objetivo"><button class="main">Añadir</button></form>
     <ul>${all('race').sort((a, b) => a.data.date.localeCompare(b.data.date)).map(r => `<li><span>${esc(r.data.name)} <small>${es(r.data.date)} ${esc(r.data.goal)}${days(r.data.date) >= 0 ? `, faltan ${days(r.data.date)} días` : ''}</small></span>${del(r.id)}</li>`).join('')}</ul></section>`;
 }
@@ -380,7 +420,13 @@ app.addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b) return;
   const a = b.dataset.a, r = items[b.dataset.id];
   if (a === 'deporte') { view = a; render(); scrollTo(0, 0); }
-  if (a === 'delsport' && confirm('¿Eliminar?')) put(r.id, r.kind, r.data, true);
+  if(a==='run-pb-edit'&&runPBDef(b.dataset.k)){runPBEdit=b.dataset.k;render();$('#run-pb-form')?.scrollIntoView?.({block:'nearest',behavior:'smooth'});}
+  if(a==='run-pb-cancel'){runPBEdit='';render();}
+  if(a==='run-pb-delete'){const m=runPBManual(b.dataset.k);if(m&&confirm('¿Quitar la marca manual? Las carreras registradas no se modificarán.')){runPBEdit='';put(m.id,m.kind,m.data,true);}}
+  if(a==='run-edit'&&r?.kind==='run'&&!r.deleted){runEditId=r.id;runPBEdit='';render();$('#running-form')?.scrollIntoView?.({block:'start',behavior:'smooth'});}
+  if(a==='run-edit-cancel'){runEditId='';render();}
+
+  if (a === 'delsport' && r&&!r.deleted&&confirm('¿Eliminar?')) {if(runEditId===r.id)runEditId='';put(r.id, r.kind, r.data, true);}
   if (a === 'routine') { routineName = r.data.name; render(); }
   if (a === 'pick') { gymEx = b.dataset.x; render(); }
   if (a === 'saveroutine') { const name = prompt('Nombre de la rutina (ej. Tren inferior)')?.trim(); if (name) put(crypto.randomUUID(), 'routine', {name, ex: [...new Set(all('gym').filter(x => x.data.date === today()).map(x => x.data.ex))]}); }
@@ -388,7 +434,27 @@ app.addEventListener('click', e => {
 app.addEventListener('change', e => { if (e.target.id === 'gymex') { gymEx = e.target.value.trim(); } });
 app.addEventListener('submit', e => {
   const f = Object.fromEntries(new FormData(e.target));
-  if (e.target.id === 'newrun') put(crypto.randomUUID(), 'run', {...f, km: +f.km, min: +f.min});
+  if(e.target.id==='newrun'){
+    const id=e.target.dataset.id||'',r=id?items[id]:null;
+    if(id&&(!r||r.kind!=='run'||r.deleted))return alert('Esta actividad ya no está disponible.');
+    if(!advValidDate(f.date)||f.date>today()||!Number.isFinite(+f.km)||+f.km<.1||!Number.isFinite(+f.min)||+f.min<=0)return alert('Comprueba la fecha, los kilómetros y los minutos.');
+    runEditId='';put(id||crypto.randomUUID(),'run',{...(r?.data||{}),...f,km:+f.km,min:+f.min});
+  }
+  if(e.target.id==='run-pb-form'){
+    const k=e.target.dataset.k,def=runPBDef(k);if(!def)return;
+    const date=f.date||'';
+    if(date&&(!advValidDate(date)||date>today()))return alert('Comprueba la fecha de la marca.');
+    let data={key:k,date};
+    if(k==='longest'){
+      if(!Number.isFinite(+f.km)||+f.km<.1)return alert('Introduce una distancia válida.');
+      data.km=+f.km;
+    }else{
+      const h=+f.h,m=+f.m,sec=+f.s,total=h*3600+m*60+sec;
+      if([f.h,f.m,f.s].some(v=>v===undefined||v.trim()==='')||![h,m,sec,total].every(Number.isSafeInteger)||h<0||m<0||m>59||sec<0||sec>59||total<=0)return alert('Introduce un tiempo válido en horas, minutos y segundos.');
+      data.seconds=total;
+    }
+    runPBEdit='';put(runPBId(k),'run-pb',data);
+  }
   if (e.target.id === 'newgym') { gymEx = ''; put(crypto.randomUUID(), 'gym', {date: today(), ex: f.ex.trim(), sets: f.sets}); }
   if (e.target.id === 'newrace') put(crypto.randomUUID(), 'race', f);
 });
@@ -849,7 +915,7 @@ return `<section class="wide hero-panel stats-hero"><div><h2>Estadísticas</h2><
 
 // Apartados y acciones de navegación.
 const ADV_NAV=[['inicio','Mi día','⌂'],['estudio','Estudio','◇'],['tareas','Tareas','✓'],['calendario','Calendario','▦'],['examenes','Exámenes','▤'],['pomodoro','Pomodoro','◷'],['deporte','Deporte','↗'],['objetivos','Objetivos','◎'],['diario','Personal','♡'],['estadisticas','Estadísticas','▥'],['ajustes','Ajustes','⚙']];
-function advancedNav(cfg){return `<nav class="app-nav"><div class="nav-brand"><img class="brand-mark planner-brand-mark" src="planner-icon-192.png" alt=""><div><b>${esc(cfg.app)}</b><small>${esc(cfg.name)} · v4.5</small></div></div><div class="nav-primary">${ADV_NAV.slice(0,5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}<button class="nav-link mobile-more ${ADV_NAV.slice(5).some(x=>x[0]===view)?'main':''}" data-a="adv-nav-more" aria-expanded="${navMore}"><span class="nav-icon" aria-hidden="true">···</span><span>Más</span></button></div><div class="nav-secondary ${navMore?'nav-open':''}">${ADV_NAV.slice(5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}</div></nav>`;}
+function advancedNav(cfg){return `<nav class="app-nav"><div class="nav-brand"><img class="brand-mark planner-brand-mark" src="planner-icon-192.png" alt=""><div><b>${esc(cfg.app)}</b><small>${esc(cfg.name)} · v4.7</small></div></div><div class="nav-primary">${ADV_NAV.slice(0,5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}<button class="nav-link mobile-more ${ADV_NAV.slice(5).some(x=>x[0]===view)?'main':''}" data-a="adv-nav-more" aria-expanded="${navMore}"><span class="nav-icon" aria-hidden="true">···</span><span>Más</span></button></div><div class="nav-secondary ${navMore?'nav-open':''}">${ADV_NAV.slice(5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}</div></nav>`;}
 function advOpenStudy(tab,topic=''){studyTab=tab;view='estudio';if(topic){const t=advValidRecord(topic,'topic');advDraft=t?{sub:t.data.sub,topic:t.id}:{};}else advDraft={};advEdit={};render();scrollTo(0,0);}
 app.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,k=b.dataset.k,r=items[b.dataset.id];if(ADV_NAV.some(x=>x[0]===a)&&navMore){navMore=false;render();}if(a==='adv-nav-more'){navMore=!navMore;render();return;}if(a==='tareas'||a==='estadisticas'){view=a;render();scrollTo(0,0);return;}if(a==='adv-task-period'){taskPeriod=k;render();return;}if(a==='adv-task-edit'&&r?.kind==='task'&&!r.deleted){taskEditId=r.id;view='tareas';render();$('#adv-task-form')?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-task-cancel'){taskEditId='';render();return;}if(a==='adv-task-tomorrow'&&r?.kind==='task'&&!r.deleted){put(r.id,'task',{...r.data,date:addDays(today(),1)});return;}if(a==='adv-subtask'&&r?.kind==='task'&&!r.deleted){const i=+b.dataset.i,st=(r.data.subtasks||[]).map((x,j)=>i===j?{...x,done:!x.done}:x);put(r.id,'task',{...r.data,subtasks:st});return;}if(a==='adv-study-tab'){studyTab=k;advDraft=sub?{sub}:{};advEdit={};render();return;}if(a==='adv-study-open'){advOpenStudy(k);return;}if(a==='adv-topic-test'){advOpenStudy('tests',b.dataset.id);return;}if(a==='adv-topic-question'){advOpenStudy('questions',b.dataset.id);return;}if(a==='adv-review-topic'){advOpenStudy('reviews',b.dataset.id);$('#adv-review-form')?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-record-edit'&&r&&!r.deleted&&['test','question','review'].includes(r.kind)){advEdit[r.kind]=r.id;render();$(`#adv-${r.kind}-form`)?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-record-cancel'){delete advEdit[b.dataset.kind];render();return;}if(a==='adv-record-delete'&&r&&!r.deleted&&['test','question','review'].includes(r.kind)&&confirm('¿Eliminar este registro?')){delete advEdit[r.kind];put(r.id,r.kind,r.data,true);return;}if(a==='adv-question-master'&&r?.kind==='question'&&!r.deleted){put(r.id,'question',{...r.data,mastered:!r.data.mastered});return;}if(a==='adv-quiz-start'){const ids=advQuestionList().filter(advCanQuiz).map(q=>q.id);for(let i=ids.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[ids[i],ids[j]]=[ids[j],ids[i]];}if(ids.length){quiz={ids,index:0,correct:0,answered:0,result:null};render();scrollTo(0,0);}return;}if(a==='adv-quiz-close'){quiz=null;render();return;}if(a==='adv-quiz-next'&&quiz){const q=advValidRecord(quiz.ids[quiz.index],'question');if(quiz.result||!q||!advCanQuiz(q)){quiz.index++;quiz.result=null;render();}return;}if(a==='adv-quiz-answer'&&quiz&&!quiz.result){const q=advValidRecord(quiz.ids[quiz.index],'question'),chosen=b.dataset.key;if(!q||!advCanQuiz(q)||!advQuestionOptions(q).some(o=>o.key===chosen))return;const ok=chosen===q.data.correct;quiz.result={id:q.id,chosen,correct:q.data.correct,ok};quiz.answered++;if(ok)quiz.correct++;put(crypto.randomUUID(),'attempt',{date:today(),question:q.id,sub:q.data.sub,topic:q.data.topic,chosen,correct:q.data.correct,ok});return;}if(a==='adv-calendar-mode'){calendarMode=k;render();return;}if(a==='adv-calendar-today'){day=today();month=day.slice(0,7);render();return;}if(a==='adv-calendar-prev'||a==='adv-calendar-next'){day=addDays(day||today(),(a==='adv-calendar-prev'?-1:1)*(calendarMode==='week'?7:1));month=day.slice(0,7);render();return;}if(a==='adv-calendar-day'||a==='adv-calendar-add'){day=b.dataset.d;month=day.slice(0,7);render();if(a==='adv-calendar-add')$('#newevent')?.scrollIntoView({block:'center',behavior:'smooth'});return;}if(a==='adv-stats-period'){statsPeriod=k;render();return;}});
 app.addEventListener('change',e=>{const el=e.target;if(el.dataset?.advSubject!==undefined){const t=el.form?.querySelector('[data-adv-topic]');if(t)t.innerHTML=opts(topicsOf(el.value),'',t.required?'Seleccionar tema':'Asignatura completa');return;}if(el.id==='adv-task-cat'){taskCat=el.value;render();}if(el.id==='adv-task-search'){taskSearch=el.value;render();}if(el.id==='adv-q-sub'){questionFilter.sub=el.value;questionFilter.topic='';render();}if(el.id==='adv-q-topic'){questionFilter.topic=el.value;render();}if(el.id==='adv-q-mode'){questionFilter.mode=el.value;render();}if(el.id==='adv-q-search'){questionFilter.search=el.value;render();}});
@@ -935,6 +1001,14 @@ app.addEventListener('click', async e => {
   if (a === 'seed') SUBJECTS.forEach(([name, color], i) => put('subject:' + i, 'subject', {name, color}));
   if (a === 'open' || a === 'back') { sub = a === 'open' ? r.id : null; filter = ''; render(); scrollTo(0, 0); }
   if (a === 'rename') { const name = prompt('Nuevo nombre', r.data.name)?.trim(); if (name) put(r.id, r.kind, {...r.data, name}); }
+  if(a==='edit-topic-pages'&&r?.kind==='topic'&&!r.deleted){
+    const value=prompt('Número de páginas de '+r.data.name+' (deja vacío si no lo sabes)',String(r.data.pages??''));
+    if(value===null||value===undefined)return;
+    const raw=value.trim(), n=Number(raw);
+    if(raw!==''&&(!/^\d+$/.test(raw)||!Number.isSafeInteger(n)||n<0))return alert('Introduce un número entero de páginas igual o mayor que cero.');
+    const pages=raw===''?'':String(n);
+    if(String(r.data.pages??'')!==pages)put(r.id,'topic',{...r.data,pages});
+  }
   if (a === 'delsub' && confirm('¿Eliminar la asignatura y todos sus temas?')) { topicsOf(r.id).forEach(t => put(t.id, 'topic', t.data, true)); sub = null; put(r.id, 'subject', r.data, true); }
   if (a === 'deltopic' && confirm('¿Eliminar este tema?')) put(r.id, 'topic', r.data, true);
   if (a === 'phase') { const phases = {...r.data.phases}, p = b.dataset.p; if (phases[p]) delete phases[p]; else phases[p] = today(); put(r.id, 'topic', {...r.data, phases}); }
