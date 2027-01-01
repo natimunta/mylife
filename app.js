@@ -51,7 +51,7 @@ function study() {
   const s = sub && items[sub];
   if (!s || s.deleted) {
     const list = all('subject').sort((a, b) => a.data.name.localeCompare(b.data.name, 'es'));
-    return `<section class="wide"><h2>Mis asignaturas</h2>${list.length ? '' : '<button class="main" data-a="seed">Crear mis 5 asignaturas</button>'}
+    return `<section class="wide"><h2>Mis asignaturas</h2>${list.length ? '' : '<button class="main" data-a="seed">Empezar con mis asignaturas</button>'}
       <form id="newsub" class="row"><input class="grow" name="name" required placeholder="Nueva asignatura" aria-label="Nueva asignatura"><button class="main">Añadir</button></form></section>` +
       list.map(x => { const ts = topicsOf(x.id); return `<section style="border-top:8px solid ${esc(x.data.color)}"><h2>${esc(x.data.name)}</h2>
         <p>${ts.length} temas, ${ts.filter(t => t.data.phases.Estudiado).length} estudiados<br>Material preparado: ${prep(ts)}</p>
@@ -190,7 +190,9 @@ function streak(h) {
 function habitView() {
   const list = all('habit').sort((a, b) => a.data.order - b.data.order), mon = addDays(today(), -weekday(today()));
   const week = Array.from({length:7}, (_, i) => addDays(mon, i));
-  return `<section class="wide"><h2>Mis hábitos esta semana</h2>${list.length ? '' : '<button class="main" data-a="hseed">Crear mis hábitos</button>'}
+  const hoy = `<section class="wide"><h2>Hoy</h2><small>Toca lo que ya hayas hecho.</small>${list.length ? '' : '<div class="row"><button class="main" data-a="hseed">Empezar con mis hábitos</button></div>'}
+    <ul>${list.map(h => `<li class="${done(h, today()) ? 'done' : ''}"><button class="${done(h, today()) ? 'main' : ''}" aria-pressed="${done(h, today())}" aria-label="${esc(h.data.name)}" data-a="check" data-id="${h.id}" data-d="${today()}">${done(h, today()) ? '✓' : '○'}</button><span>${esc(h.data.name)}</span></li>`).join('')}</ul></section>`;
+  return hoy + `<section class="wide"><h2>Mi semana</h2><small>Resumen de lunes a domingo. Puedes marcar días anteriores.</small>
     <div class="tabla"><table><thead><tr><th>Hábito</th>${['L','M','X','J','V','S','D'].map((l, i) => `<th>${l}<br>${+week[i].slice(8)}</th>`).join('')}<th>Semana</th><th></th></tr></thead><tbody>
     ${list.map(h => { const n = week.filter(d => done(h, d)).length, w = h.data.weekly; return `<tr><th>${esc(h.data.name)}<br><small>${w ? 'una vez por semana' : 'racha: ' + streak(h)}</small></th>
       ${week.map(d => `<td><button class="${done(h, d) ? 'main' : ''}" aria-pressed="${done(h, d)}" aria-label="${es(d)}" data-a="check" data-id="${h.id}" data-d="${d}" ${d > today() ? 'disabled' : ''}>${done(h, d) ? '✓' : ''}</button></td>`).join('')}
@@ -295,12 +297,12 @@ const GOALS = [
 
 function goalView() {
   const list = all('goal').sort((a, b) => a.data.order - b.data.order);
-  return `<section class="wide"><h2>Mi visión de 2027</h2>${list.length ? '' : '<button class="main" data-a="gseed">Crear mis 5 objetivos</button>'}
+  return `<section class="wide"><h2>Mi visión de 2027</h2>${list.length ? '' : '<button class="main" data-a="gseed">Empezar con mis objetivos</button>'}
     <form id="newgoal" class="row"><input class="grow" name="name" required placeholder="Nuevo objetivo" aria-label="Nuevo objetivo"><input class="grow" type="date" name="date" aria-label="Fecha límite (opcional)"><button class="main">Añadir</button></form></section>` +
     list.map(g => { const st = g.data.steps, n = st.filter(x => x.ok).length; return `<section><h2>${esc(g.data.name)}</h2>
-      <progress max="${st.length || 1}" value="${n}"></progress><small>${st.length ? `${n} de ${st.length} hitos` : 'Añade hitos para ver el avance'}${g.data.date ? `. Fecha límite: ${es(g.data.date)}` : ''}</small>
-      <ul>${st.map((x, i) => `<li class="${x.ok ? 'done' : ''}"><button data-a="gtick" data-id="${g.id}" data-i="${i}" aria-pressed="${x.ok}" aria-label="Completar o deshacer">${x.ok ? '✓' : '○'}</button><span>${esc(x.t)}</span><button data-a="gdelstep" data-id="${g.id}" data-i="${i}" aria-label="Eliminar hito">✕</button></li>`).join('')}</ul>
-      <form data-goal="${g.id}" class="row"><input class="grow" name="t" required placeholder="Nuevo hito" aria-label="Nuevo hito"><button>Añadir</button></form>
+      <progress max="${st.length || 1}" value="${n}"></progress><small>${st.length ? `${n} de ${st.length} pasos` : 'Añade pasos para ver el avance'}${g.data.date ? `. Fecha límite: ${es(g.data.date)}` : ''}</small>
+      <ul>${st.map((x, i) => `<li class="${x.ok ? 'done' : ''}"><button data-a="gtick" data-id="${g.id}" data-i="${i}" aria-pressed="${x.ok}" aria-label="Completar o deshacer">${x.ok ? '✓' : '○'}</button><span>${esc(x.t)}</span><button data-a="gdelstep" data-id="${g.id}" data-i="${i}" aria-label="Eliminar paso">✕</button></li>`).join('')}</ul>
+      <form data-goal="${g.id}" class="row"><input class="grow" name="t" required placeholder="Nuevo paso para lograrlo" aria-label="Nuevo paso"><button>Añadir</button></form>
       <textarea data-note="${g.id}" rows="2" placeholder="Por qué me importa y cómo voy" aria-label="Motivación y notas">${esc(g.data.note)}</textarea>
       <div class="row"><button data-a="gname" data-id="${g.id}">Renombrar</button><button data-a="gdel" data-id="${g.id}">Eliminar</button></div></section>`; }).join('');
 }
@@ -311,7 +313,7 @@ app.addEventListener('click', e => {
   if (a === 'objetivos') { view = a; render(); scrollTo(0, 0); }
   if (a === 'gseed') GOALS.forEach(([name, st], k) => put('goal:' + k, 'goal', {name, order: k, steps: st.map(t => ({t, ok: false}))}));
   if (a === 'gtick') put(g.id, 'goal', {...g.data, steps: g.data.steps.map((x, k) => k === i ? {...x, ok: !x.ok} : x)});
-  if (a === 'gdelstep' && confirm('¿Eliminar este hito?')) put(g.id, 'goal', {...g.data, steps: g.data.steps.filter((x, k) => k !== i)});
+  if (a === 'gdelstep' && confirm('¿Eliminar este paso?')) put(g.id, 'goal', {...g.data, steps: g.data.steps.filter((x, k) => k !== i)});
   if (a === 'gname') { const name = prompt('Nuevo nombre', g.data.name)?.trim(); if (name) put(g.id, 'goal', {...g.data, name}); }
   if (a === 'gdel' && confirm('¿Eliminar este objetivo?')) put(g.id, 'goal', g.data, true);
 });
@@ -340,13 +342,13 @@ function render() {
     ${exams().find(x => days(x.data.date) >= 0) ? (x => `<div>Próximo examen: ${esc(subName(x.data.sub))}, en ${days(x.data.date)} días</div>`)(exams().find(x => days(x.data.date) >= 0)) : ''}
     <div class="row"><input id="intent" aria-label="Intención del día" placeholder="Mi intención para hoy" value="${esc(get('int:' + d).text)}"></div></header>
   <section class="wide"><h2>Hoy en el calendario</h2><ul>${entries(d).map(x => `<li><span>${esc(x.time)} ${esc(x.text)} <small>${esc(x.tag)}</small></span></li>`).join('') || '<li><small>Nada programado.</small></li>'}</ul></section>
+  <section><h2>Lo más importante de hoy</h2><small>Elige hasta tres tareas tocando su ☆.</small><ul>${top.map(taskLi).join('') || '<li><small>Todavía no has elegido ninguna.</small></li>'}</ul></section>
+  <section><h2>Tareas</h2><small>Escribe lo que tienes que hacer. ○ la completa.</small><form id="add" class="row"><input class="grow" name="title" required placeholder="Nueva tarea" aria-label="Nueva tarea"><input class="grow" type="date" name="date" aria-label="Fecha (opcional)"><button class="main">Añadir</button></form>
+    <ul>${tasks.filter(t => !t.data.top).map(taskLi).join('')}</ul></section>
   <section><h2>Agua</h2><div class="glasses" aria-hidden="true">${Array.from({length:8}, (_, i) => `<i class="${i < full ? 'full' : ''}"></i>`).join('')}</div>
     <p>${ml} de ${cfg.water} ml</p><div class="row"><button class="main" data-a="water" data-ml="250">+250 ml</button><button class="main" data-a="water" data-ml="500">+500 ml</button><button data-a="unwater">Deshacer</button></div></section>
   <section><h2>Pasos</h2><progress max="${cfg.steps}" value="${steps || 0}"></progress><p>${steps === '' ? 'Sin registrar' : steps + ' pasos'} (objetivo ${cfg.steps})</p>
-    <input id="steps" type="number" min="0" inputmode="numeric" aria-label="Pasos de hoy" placeholder="Pasos de hoy" value="${steps}"></section>
-  <section><h2>Mis tres prioridades</h2><ul>${top.map(taskLi).join('') || '<li><small>Toca ☆ en una tarea para elegirla.</small></li>'}</ul></section>
-  <section><h2>Tareas</h2><form id="add" class="row"><input class="grow" name="title" required placeholder="Nueva tarea" aria-label="Nueva tarea"><input class="grow" type="date" name="date" aria-label="Fecha (opcional)"><button class="main">Añadir</button></form>
-    <ul>${tasks.filter(t => !t.data.top).map(taskLi).join('')}</ul></section>`;
+    <input id="steps" type="number" min="0" inputmode="numeric" aria-label="Pasos de hoy" placeholder="Pasos de hoy" value="${steps}"></section>`;
   const settings = `
   <section class="wide"><h2>Ajustes</h2><form id="cfg">
     <label>Tu nombre<input name="name" value="${esc(cfg.name)}" required></label>

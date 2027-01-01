@@ -31,3 +31,10 @@ nav{flex-wrap:nowrap;overflow-x:auto;justify-content:safe center}nav button{flex
 .cal button small{font-size:.6rem;white-space:nowrap;overflow:hidden;background:var(--blue);border-radius:4px;color:var(--ink)}
 .cal button small.ex{background:var(--rose)}.cal .out{opacity:.4}.cal .now{font-weight:600;background:var(--lav)}.cal .sel{border:2px solid var(--sage)}
 textarea{width:100%;margin-top:10px;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px}
+/* Estilo rosa pastel, más sobrio */
+:root{--sage:#e8c6ca;--bg:#faf8f7;--line:#e9e1df}
+button,input,select,textarea{border-radius:8px}
+section{border-radius:10px;box-shadow:none;border:1px solid var(--line)}
+header{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--sage);border-radius:10px}
+h1{font-weight:500}h2{font-weight:500}
+.glasses i{border-radius:3px 3px 6px 6px}
