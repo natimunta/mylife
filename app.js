@@ -31,7 +31,7 @@ async function sync() {
     save(); status = 'Sincronizado';
   } catch (e) { status = 'Sin sincronizar: se reintentará'; }
   busy = false;
-  if (!document.activeElement.matches('input,select')) render();
+  if (!document.activeElement.matches('input,select,textarea')) render();
   if (status === 'Sincronizado' && Object.values(items).some(r => r.pending)) sync();
 }
 
@@ -286,6 +286,42 @@ app.addEventListener('submit', e => {
   if (e.target.id === 'newrace') put(crypto.randomUUID(), 'race', f);
 });
 
+const GOALS = [
+  ['Conducir con soltura y seguridad', ['Conducir regularmente','Practicar aparcamiento','Conducir sola cuando sea apropiado','Practicar trayectos nuevos','Ganar confianza','Mejorar la conducción por ciudad','Mejorar la conducción por carretera']],
+  ['Cumplir mis objetivos deportivos', ['Mantener la constancia','Mejorar la resistencia','Mejorar mis marcas de running','Ganar fuerza','Ir al gimnasio regularmente','Participar en carreras','Respetar los descansos']],
+  ['Aprobar mis exámenes', ['Preparar los apuntes','Estudiar los temas','Realizar flashcards','Completar repasos','Realizar tests','Cumplir la planificación','Aprobar las asignaturas']],
+  ['Aprender en mis prácticas clínicas', ['Ganar autonomía','Mejorar mis habilidades clínicas','Resolver dudas','Registrar lo aprendido','Mejorar mi confianza','Aprender de mis errores','Identificar procedimientos que practicar']],
+  ['Crecimiento personal y espiritual', ['Leer regularmente','Reflexionar sobre la Biblia','Realizar buenos actos','Mejorar mi disciplina','Ser más organizada','Mantener hábitos saludables','Disfrutar del proceso']]];
+
+function goalView() {
+  const list = all('goal').sort((a, b) => a.data.order - b.data.order);
+  return `<section class="wide"><h2>Mi visión de 2027</h2>${list.length ? '' : '<button class="main" data-a="gseed">Crear mis 5 objetivos</button>'}
+    <form id="newgoal" class="row"><input class="grow" name="name" required placeholder="Nuevo objetivo" aria-label="Nuevo objetivo"><input class="grow" type="date" name="date" aria-label="Fecha límite (opcional)"><button class="main">Añadir</button></form></section>` +
+    list.map(g => { const st = g.data.steps, n = st.filter(x => x.ok).length; return `<section><h2>${esc(g.data.name)}</h2>
+      <progress max="${st.length || 1}" value="${n}"></progress><small>${st.length ? `${n} de ${st.length} hitos` : 'Añade hitos para ver el avance'}${g.data.date ? `. Fecha límite: ${es(g.data.date)}` : ''}</small>
+      <ul>${st.map((x, i) => `<li class="${x.ok ? 'done' : ''}"><button data-a="gtick" data-id="${g.id}" data-i="${i}" aria-pressed="${x.ok}" aria-label="Completar o deshacer">${x.ok ? '✓' : '○'}</button><span>${esc(x.t)}</span><button data-a="gdelstep" data-id="${g.id}" data-i="${i}" aria-label="Eliminar hito">✕</button></li>`).join('')}</ul>
+      <form data-goal="${g.id}" class="row"><input class="grow" name="t" required placeholder="Nuevo hito" aria-label="Nuevo hito"><button>Añadir</button></form>
+      <textarea data-note="${g.id}" rows="2" placeholder="Por qué me importa y cómo voy" aria-label="Motivación y notas">${esc(g.data.note)}</textarea>
+      <div class="row"><button data-a="gname" data-id="${g.id}">Renombrar</button><button data-a="gdel" data-id="${g.id}">Eliminar</button></div></section>`; }).join('');
+}
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const a = b.dataset.a, g = items[b.dataset.id], i = +b.dataset.i;
+  if (a === 'objetivos') { view = a; render(); scrollTo(0, 0); }
+  if (a === 'gseed') GOALS.forEach(([name, st], k) => put('goal:' + k, 'goal', {name, order: k, steps: st.map(t => ({t, ok: false}))}));
+  if (a === 'gtick') put(g.id, 'goal', {...g.data, steps: g.data.steps.map((x, k) => k === i ? {...x, ok: !x.ok} : x)});
+  if (a === 'gdelstep' && confirm('¿Eliminar este hito?')) put(g.id, 'goal', {...g.data, steps: g.data.steps.filter((x, k) => k !== i)});
+  if (a === 'gname') { const name = prompt('Nuevo nombre', g.data.name)?.trim(); if (name) put(g.id, 'goal', {...g.data, name}); }
+  if (a === 'gdel' && confirm('¿Eliminar este objetivo?')) put(g.id, 'goal', g.data, true);
+});
+app.addEventListener('change', e => { const id = e.target.dataset.note; if (id) put(id, 'goal', {...items[id].data, note: e.target.value}); });
+app.addEventListener('submit', e => {
+  const f = Object.fromEntries(new FormData(e.target)), id = e.target.dataset.goal;
+  if (id) put(id, 'goal', {...items[id].data, steps: [...items[id].data.steps, {t: f.t, ok: false}]});
+  if (e.target.id === 'newgoal') put(crypto.randomUUID(), 'goal', {...f, order: Date.now(), steps: []});
+});
+
 function render() {
   if (!user) return;
   const cfg = get('settings', {name:'Natalia', app:'My Life', water:2000, steps:10000, dark:false});
@@ -320,9 +356,9 @@ function render() {
     <label class="row"><input type="checkbox" name="dark" style="width:auto" ${cfg.dark ? 'checked' : ''}> Modo oscuro</label>
     <div class="row"><button class="main">Guardar cambios</button><button type="button" data-a="export">Exportar copia (JSON)</button><button type="button" data-a="out">Cerrar sesión</button></div></form></section>`;
   const left = $('.tabla')?.scrollLeft || 0;
-  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : view === 'habitos' ? habitView() : view === 'calendario' ? calView() : view === 'deporte' ? sportView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
+  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : view === 'habitos' ? habitView() : view === 'calendario' ? calView() : view === 'deporte' ? sportView() : view === 'objetivos' ? goalView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
   ${view !== 'pomodoro' && get('timer').phase ? `<button class="mini main" data-a="pomodoro" aria-label="Ver temporizador">⏱ <span class="clock2">${clock(remaining(get('timer')))}</span></button>` : ''}
-  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="habitos" class="${view === 'habitos' ? 'main' : ''}">Hábitos</button><button data-a="calendario" class="${view === 'calendario' ? 'main' : ''}">Calendario</button><button data-a="deporte" class="${view === 'deporte' ? 'main' : ''}">Deporte</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
+  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="habitos" class="${view === 'habitos' ? 'main' : ''}">Hábitos</button><button data-a="calendario" class="${view === 'calendario' ? 'main' : ''}">Calendario</button><button data-a="deporte" class="${view === 'deporte' ? 'main' : ''}">Deporte</button><button data-a="objetivos" class="${view === 'objetivos' ? 'main' : ''}">Objetivos</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
   if ($('.tabla')) $('.tabla').scrollLeft = left;
 }
 
