@@ -1,6 +1,6 @@
-/* My Life 3.1 — actualización en red y respaldo sin conexión.
+/* My Life 4.1 — actualización en red y respaldo sin conexión.
    Solo guarda recursos estáticos, nunca peticiones de Supabase ni datos de usuario. */
-const CACHE = 'mylife-static-v3.1-20270101';
+const CACHE = 'mylife-static-v4.1-20270101';
 const SCOPE = new URL(self.registration.scope);
 const SHELL = ['index.html', 'app.js', 'styles.css', 'config.js'];
 const STATIC = new Set([...SHELL, 'manifest.webmanifest', 'manifest.json',
