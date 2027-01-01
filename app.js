@@ -178,6 +178,7 @@ function done(h, d) {
   if (h.id === 'habit:agua') return all('water').filter(w => w.data.date === d).reduce((a, w) => a + w.data.ml, 0) >= cfg.water;
   if (h.id === 'habit:pasos') return (get('steps:' + d).n || 0) >= cfg.steps;
   if (h.id === 'habit:estudio') return all('log').some(l => l.data.date === d);
+  if (h.id === 'habit:deporte') return [...all('run'), ...all('gym')].some(x => x.data.date === d);
   return false;
 }
 function streak(h) {
@@ -201,6 +202,8 @@ function habitView() {
 const entries = d => [
   ...all('event').filter(x => x.data.date === d).map(x => ({id: x.id, text: x.data.title, time: x.data.time, tag: x.data.cat})),
   ...all('exam').filter(x => x.data.date === d).map(x => ({text: 'Examen: ' + subName(x.data.sub), time: x.data.time, tag: 'Examen'})),
+  ...all('race').filter(x => x.data.date === d).map(x => ({text: x.data.name, tag: 'Carrera'})),
+  ...all('run').filter(x => x.data.date === d).map(x => ({text: 'Running ' + x.data.km + ' km', tag: 'Deporte'})),
   ...all('task').filter(x => x.data.date === d).map(x => ({text: (x.data.done ? '✓ ' : '') + x.data.title, tag: 'Tarea'}))
 ].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
 
@@ -230,6 +233,57 @@ app.addEventListener('submit', e => {
   const f = Object.fromEntries(new FormData(e.target));
   if (e.target.id === 'newhabit') put(crypto.randomUUID(), 'habit', {name: f.name, weekly: !!f.weekly, order: Date.now()});
   if (e.target.id === 'newevent') put(crypto.randomUUID(), 'event', {...f, date: day});
+});
+
+let gymEx = '';
+const byDate = kind => all(kind).sort((a, b) => b.data.date.localeCompare(a.data.date));
+const km = list => list.reduce((a, r) => a + r.data.km, 0).toFixed(1).replace('.', ',') + ' km';
+const pace = (min, k) => { const t = Math.round(min * 60 / k); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} min/km`; };
+const del = (id, label = 'Eliminar') => `<button data-a="delsport" data-id="${id}" aria-label="${label}">✕</button>`;
+
+function sportView() {
+  const runs = byDate('run'), sets = byDate('gym'), t = today(), mon = addDays(t, -weekday(t));
+  const since = d => runs.filter(r => r.data.date >= d && r.data.date <= t);
+  const marks = [['1 km', 1], ['5 km', 5], ['10 km', 10], ['Media maratón', 21.1], ['Maratón', 42.2]].map(([n, k]) => {
+    const best = runs.filter(r => Math.abs(r.data.km - k) < .01).sort((a, b) => a.data.min - b.data.min)[0];
+    return `<li><span>${n}</span>${best ? clock(best.data.min * 60000) : 'sin marca'}</li>`; }).join('');
+  const names = [...new Set(sets.map(x => x.data.ex))].sort();
+  const last = sets.find(x => x.data.ex === gymEx && x.data.date < t);
+  const mine = sets.filter(x => x.data.date === t);
+  return `<section class="wide"><h2>Resumen</h2><p>Esta semana: ${km(since(mon))}. Este mes: ${km(since(t.slice(0, 7)))}. Este año: ${km(since(t.slice(0, 4)))}.<br>Carreras o rodajes: ${runs.length}. Días de gimnasio: ${new Set(sets.map(x => x.data.date)).size}.</p></section>
+  <section><h2>Registrar running</h2><form id="newrun" class="row"><input class="grow" type="date" name="date" value="${t}" max="${t}" required aria-label="Fecha">
+    <input class="grow" type="number" step="0.01" min="0.1" name="km" required placeholder="Kilómetros" aria-label="Kilómetros"><input class="grow" type="number" step="0.01" min="1" name="min" required placeholder="Minutos (27,5 = 27:30)" aria-label="Minutos">
+    <select name="type" aria-label="Tipo">${['Rodaje suave','Tirada larga','Series','Fartlek','Ritmo','Carrera','Recuperación','Otro'].map(x => `<option>${x}</option>`).join('')}</select><input class="grow" name="note" placeholder="Sensaciones" aria-label="Sensaciones"><button class="main">Guardar</button></form>
+    <ul>${runs.slice(0, 8).map(r => `<li><span>${es(r.data.date)} ${String(r.data.km).replace('.', ',')} km, ${pace(r.data.min, r.data.km)} <small>${esc(r.data.type)} ${esc(r.data.note)}</small></span>${del(r.id)}</li>`).join('')}</ul></section>
+  <section><h2>Gimnasio de hoy</h2><div class="row">${all('routine').map(r => `<button data-a="routine" data-id="${r.id}">${esc(r.data.name)}</button>${del(r.id, 'Eliminar rutina')}`).join('')}</div>
+    ${(all('routine').find(r => r.data.name === routineName)?.data.ex || []).map(x => `<button data-a="pick" data-x="${esc(x)}">${mine.some(m => m.data.ex === x) ? '✓ ' : ''}${esc(x)}</button>`).join(' ')}
+    <form id="newgym" class="row"><input class="grow" id="gymex" name="ex" list="exs" required placeholder="Ejercicio" aria-label="Ejercicio" value="${esc(gymEx)}"><datalist id="exs">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <input class="grow" name="sets" required placeholder="Series: 10x40, 8x45 (reps x kg)" aria-label="Series"><button class="main">Añadir</button></form>
+    ${last ? `<small>La última vez (${es(last.data.date)}): ${esc(last.data.sets)}</small>` : ''}
+    <ul>${mine.map(x => `<li><span>${esc(x.data.ex)} <small>${esc(x.data.sets)}</small></span>${del(x.id)}</li>`).join('')}</ul>
+    ${mine.length ? '<button data-a="saveroutine">Guardar lo de hoy como rutina</button>' : ''}
+    <ul>${sets.filter(x => x.data.date < t).slice(0, 8).map(x => `<li><span>${es(x.data.date)} ${esc(x.data.ex)} <small>${esc(x.data.sets)}</small></span>${del(x.id)}</li>`).join('')}</ul></section>
+  <section><h2>Marcas personales</h2><ul>${marks}<li><span>Mayor distancia</span>${runs.length ? Math.max(...runs.map(r => r.data.km)) + ' km' : 'sin marca'}</li></ul></section>
+  <section><h2>Próximas carreras</h2><form id="newrace" class="row"><input class="grow" name="name" required placeholder="Nombre" aria-label="Nombre"><input class="grow" type="date" name="date" required aria-label="Fecha"><input class="grow" name="goal" placeholder="Distancia y objetivo" aria-label="Distancia y objetivo"><button class="main">Añadir</button></form>
+    <ul>${all('race').sort((a, b) => a.data.date.localeCompare(b.data.date)).map(r => `<li><span>${esc(r.data.name)} <small>${es(r.data.date)} ${esc(r.data.goal)}${days(r.data.date) >= 0 ? `, faltan ${days(r.data.date)} días` : ''}</small></span>${del(r.id)}</li>`).join('')}</ul></section>`;
+}
+let routineName = '';
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const a = b.dataset.a, r = items[b.dataset.id];
+  if (a === 'deporte') { view = a; render(); scrollTo(0, 0); }
+  if (a === 'delsport' && confirm('¿Eliminar?')) put(r.id, r.kind, r.data, true);
+  if (a === 'routine') { routineName = r.data.name; render(); }
+  if (a === 'pick') { gymEx = b.dataset.x; render(); }
+  if (a === 'saveroutine') { const name = prompt('Nombre de la rutina (ej. Tren inferior)')?.trim(); if (name) put(crypto.randomUUID(), 'routine', {name, ex: [...new Set(all('gym').filter(x => x.data.date === today()).map(x => x.data.ex))]}); }
+});
+app.addEventListener('change', e => { if (e.target.id === 'gymex') { gymEx = e.target.value.trim(); } });
+app.addEventListener('submit', e => {
+  const f = Object.fromEntries(new FormData(e.target));
+  if (e.target.id === 'newrun') put(crypto.randomUUID(), 'run', {...f, km: +f.km, min: +f.min});
+  if (e.target.id === 'newgym') { gymEx = ''; put(crypto.randomUUID(), 'gym', {date: today(), ex: f.ex.trim(), sets: f.sets}); }
+  if (e.target.id === 'newrace') put(crypto.randomUUID(), 'race', f);
 });
 
 function render() {
@@ -266,9 +320,9 @@ function render() {
     <label class="row"><input type="checkbox" name="dark" style="width:auto" ${cfg.dark ? 'checked' : ''}> Modo oscuro</label>
     <div class="row"><button class="main">Guardar cambios</button><button type="button" data-a="export">Exportar copia (JSON)</button><button type="button" data-a="out">Cerrar sesión</button></div></form></section>`;
   const left = $('.tabla')?.scrollLeft || 0;
-  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : view === 'habitos' ? habitView() : view === 'calendario' ? calView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
+  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : view === 'habitos' ? habitView() : view === 'calendario' ? calView() : view === 'deporte' ? sportView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
   ${view !== 'pomodoro' && get('timer').phase ? `<button class="mini main" data-a="pomodoro" aria-label="Ver temporizador">⏱ <span class="clock2">${clock(remaining(get('timer')))}</span></button>` : ''}
-  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="habitos" class="${view === 'habitos' ? 'main' : ''}">Hábitos</button><button data-a="calendario" class="${view === 'calendario' ? 'main' : ''}">Calendario</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
+  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="habitos" class="${view === 'habitos' ? 'main' : ''}">Hábitos</button><button data-a="calendario" class="${view === 'calendario' ? 'main' : ''}">Calendario</button><button data-a="deporte" class="${view === 'deporte' ? 'main' : ''}">Deporte</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
   if ($('.tabla')) $('.tabla').scrollLeft = left;
 }
 
