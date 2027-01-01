@@ -95,11 +95,53 @@ function study() {
 }
 
 let psub = '', ptopic = '', audio, closing = false;
+let pomoHistoryPeriod = 'day', pomoEditing = '';
 const days = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5);
 const exams = () => all('exam').sort((a, b) => a.data.date.localeCompare(b.data.date));
 const subName = id => get(id).name || 'Sin asignatura';
 const opts = (list, sel, empty) => `<option value="">${empty}</option>` + list.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.data.name)}</option>`).join('');
-const hours = logs => { const m = logs.reduce((a, l) => a + l.data.min, 0); return `${Math.floor(m / 60)} h ${m % 60} min`; };
+const logMinutes = logs => logs.reduce((a,l)=>a+(Number.isFinite(+l.data.min)?Math.max(0,+l.data.min):0),0);
+const hours = logs => { const m = Math.round(logMinutes(logs)); return `${Math.floor(m / 60)} h ${m % 60} min`; };
+const pomoSubject = id => id && items[id]?.kind === 'subject' && !items[id].deleted ? items[id] : null;
+const pomoTopic = (id,sub) => id && items[id]?.kind === 'topic' && !items[id].deleted && items[id].data.sub === sub ? items[id] : null;
+const pomoSubjectName = id => pomoSubject(id)?.data.name || (id ? 'Sin asignatura (antigua o eliminada)' : 'Sin asignatura');
+const pomoTopicName = (id,sub) => pomoTopic(id,sub)?.data.name || (id ? 'Tema antiguo o eliminado' : '');
+const pomoSource = l => l.data.source === 'timer' || l.id.startsWith('log:') || l.data.pomo ? (l.data.pomo?'Pomodoro completado':'Temporizador') : 'Registro manual';
+const pomoCount = n => n+' '+(n===1?'pomodoro':'pomodoros');
+const pomoEditKeep = '__keep_original_subject__';
+function pomoTopicOptions(sub,topic,keep=false){
+  const valid=pomoTopic(topic,sub);
+  return opts(topicsOf(sub),valid?topic:'','Sin tema')+(keep&&topic&&!valid?`<option value="${esc(topic)}" selected>Tema antiguo o eliminado (conservar)</option>`:'');
+}
+function pomoLogEditForm(r){
+  const a=r.data, valid=pomoSubject(a.sub), chosen=valid?a.sub:pomoEditKeep;
+  return `<form id="pomo-log-edit" class="pomo-edit" data-id="${esc(r.id)}">
+    <h3>Editar sesión</h3><div class="pomo-edit-fields">
+      <label>Fecha<input type="date" name="date" value="${esc(a.date)}" max="${today()}" required></label>
+      <label>Minutos<input type="number" name="min" value="${esc(a.min)}" min="1" step="1" required></label>
+      <label>Asignatura<select name="sub" id="pomo-edit-sub" required>${opts(all('subject'),chosen,'Elige una asignatura')}${valid?'':`<option value="${pomoEditKeep}" selected>Sin asignatura (conservar)</option>`}</select></label>
+      <label>Tema<select name="topic" id="pomo-edit-topic">${pomoTopicOptions(a.sub,a.topic,true)}</select></label>
+    </div><div class="row"><button type="submit" class="main">Guardar cambios</button><button type="button" data-a="pomo-edit-cancel">Cancelar</button></div>
+  </form>`;
+}
+function pomoHistoryView(logs){
+  const d=today(), filtered=logs.filter(l=>pomoHistoryPeriod==='all'||(pomoHistoryPeriod==='unassigned'?!pomoSubject(l.data.sub):pomoHistoryPeriod==='day'?l.data.date===d:days(l.data.date)<=0&&days(l.data.date)>-7))
+    .sort((a,b)=>String(b.data.date||'').localeCompare(String(a.data.date||''))||String(b.updated_at||'').localeCompare(String(a.updated_at||'')));
+  return `<section class="wide pomo-history"><div class="pomo-history-head"><h2>Historial de estudio</h2><div class="pomo-periods" aria-label="Periodo del historial">${[['day','Hoy'],['week','Últimos 7 días'],['all','Todo'],['unassigned','Sin asignatura']].map(([k,n])=>`<button data-a="pomo-history-period" data-k="${k}" aria-pressed="${pomoHistoryPeriod===k}" class="${pomoHistoryPeriod===k?'main':''}">${n}</button>`).join('')}</div></div>
+    <div class="pomo-history-total"><strong>${hours(filtered)}</strong><small>${filtered.length} ${filtered.length===1?'sesión':'sesiones'}</small></div>
+    ${filtered.length?`<div class="pomo-session-list">${filtered.map(r=>{
+      const a=r.data, subject=pomoSubjectName(a.sub),topic=pomoTopicName(a.topic,a.sub),missing=!pomoSubject(a.sub);
+      return `<article class="pomo-session ${missing?'pomo-unassigned':''}"><div class="pomo-session-main"><div class="pomo-session-info"><small>${esc(String(a.date||'').split('-').reverse().join('/'))} · ${esc(pomoSource(r))}</small><strong>${esc(subject)}</strong>${topic?`<span>${esc(topic)}</span>`:''}</div><b class="pomo-session-time">${hours([r])}</b><div class="pomo-session-actions"><button type="button" data-a="pomo-edit-log" data-id="${esc(r.id)}">Editar</button><button type="button" data-a="pomo-delete-log" data-id="${esc(r.id)}" class="pomo-delete">Eliminar</button></div></div>${pomoEditing===r.id?pomoLogEditForm(r):''}</article>`;
+    }).join('')}</div>`:'<p class="pomo-empty">No hay sesiones en este periodo.</p>'}
+  </section>`;
+}
+function pomoRequireSubject(){
+  if(pomoSubject(psub))return true;
+  alert('Selecciona una asignatura antes de registrar tiempo de estudio.');
+  $('#psub')?.focus?.();
+  return false;
+}
+
 const remaining = t => t.end ? Math.max(0, t.end - Date.now()) : t.left || 0;
 const clock = ms => { const n = Math.ceil(ms / 1000); return `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; };
 
@@ -117,20 +159,25 @@ function examView() {
 function pomoView() {
   const t = get('timer'), cfg = get('pomo', {focus:25, rest:5}), running = !!t.end, paused = !t.end && t.phase === 'focus';
   const logs = all('log'), d = today(), week = logs.filter(l => { const n = days(l.data.date); return n <= 0 && n > -7; });
-  const idle = !t.phase;
+  const idle = !t.phase, subjects = all('subject'), missing = logs.filter(l=>!pomoSubject(l.data.sub));
+  if(psub&&!pomoSubject(psub)){psub='';ptopic='';}
   return `<section class="wide" style="text-align:center"><h2>${t.phase === 'break' ? 'Descanso' : 'Concentración'}</h2>
     <div class="clock">${clock(idle ? cfg.focus * 60000 : remaining(t))}</div>
+    ${t.phase==='focus'?`<div class="pomo-current"><b>${esc(pomoSubjectName(t.sub))}</b>${pomoTopicName(t.topic,t.sub)?' · '+esc(pomoTopicName(t.topic,t.sub)):''}</div>`:''}
     <div class="row" style="justify-content:center">${idle ? '<button class="main" data-a="pstart">Empezar</button>' : `<button class="main" data-a="${running ? 'ppause' : 'presume'}">${running ? 'Pausar' : 'Seguir'}</button>
       ${running || paused ? (t.phase === 'focus' ? '<button data-a="pend">Terminar y guardar</button>' : '') : ''}<button data-a="pcancel">${t.phase === 'break' ? 'Saltar descanso' : 'Descartar'}</button>`}</div></section>
     <section><h2>Qué voy a estudiar</h2><div class="row"><select class="grow" id="psub" aria-label="Asignatura">${opts(all('subject'), psub, 'Asignatura')}</select>
       <select class="grow" id="ptopic" aria-label="Tema">${opts(topicsOf(psub), ptopic, 'Tema')}</select></div>
       <div class="row"><label>Estudio (min) <input type="number" min="1" max="180" id="pfocus" value="${cfg.focus}"></label><label>Descanso (min) <input type="number" min="1" max="60" id="prest" value="${cfg.rest}"></label></div>
-      <p><small>¿Has estudiado sin el temporizador? Apunta aquí los minutos para que sumen.</small></p><form id="manual" class="row"><input class="grow" type="number" min="1" name="min" required placeholder="Minutos estudiados" aria-label="Minutos estudiados sin temporizador"><button>Sumar</button></form></section>
-    <section><h2>Horas de estudio</h2><p>Hoy: ${hours(logs.filter(l => l.data.date === d))} (${logs.filter(l => l.data.date === d && l.data.pomo).length} pomodoros)<br>Últimos 7 días: ${hours(week)}<br>Total: ${hours(logs)}</p>
-      <ul>${all('subject').map(x => `<li><span>${esc(x.data.name)}</span>${hours(logs.filter(l => l.data.sub === x.id))}</li>`).join('')}</ul></section>`;
+      <p><small>Selecciona una asignatura para empezar o sumar minutos. El tema es opcional.</small></p>
+      <p><small>¿Has estudiado sin el temporizador? Apunta aquí los minutos para que sumen.</small></p><form id="manual" class="row"><input class="grow" type="number" min="1" step="1" name="min" required placeholder="Minutos estudiados" aria-label="Minutos estudiados sin temporizador"><button>Sumar</button></form></section>
+    <section><h2>Horas de estudio</h2><div class="pomo-totals"><div><small>Hoy · ${pomoCount(logs.filter(l=>l.data.date===d&&l.data.pomo).length)}</small><strong>${hours(logs.filter(l=>l.data.date===d))}</strong></div><div><small>Últimos 7 días</small><strong>${hours(week)}</strong></div><div><small>Total</small><strong>${hours(logs)}</strong></div></div>
+      <p class="pomo-breakdown-label">Por asignatura · total acumulado</p><ul>${subjects.map(x => `<li><span>${esc(x.data.name)}</span>${hours(logs.filter(l => l.data.sub === x.id))}</li>`).join('')}
+      <li class="${missing.length?'pomo-unassigned-row':''}"><span>Sin asignatura</span><strong>${hours(missing)}</strong></li></ul>
+      ${missing.length?`<button type="button" class="pomo-review" data-a="pomo-show-unassigned">Revisar sesiones sin asignatura (${missing.length})</button>`:''}</section>`+pomoHistoryView(logs);
 }
 
-const addLog = (id, min, pomo, sub, topic) => put(id, 'log', {date: today(), min, pomo, sub, topic});
+const addLog = (id, min, pomo, sub, topic, source='manual') => put(id, 'log', {date: today(), min, pomo, sub, topic, source});
 function beep() {
   if (!audio) return;
   [523.25, 659.25, 783.99].forEach((f, i) => {
@@ -142,7 +189,7 @@ function beep() {
 }
 function finish(min) {
   const t = get('timer'), cfg = get('pomo', {focus:25, rest:5});
-  if (min) addLog('log:' + t.start, min, min >= t.mins, t.sub, t.topic);
+  if (min) addLog('log:' + t.start, min, min >= t.mins, t.sub, t.topic, 'timer');
   put('timer', 'timer', {phase:'break', left: cfg.rest * 60000});
 }
 setInterval(() => {
@@ -164,6 +211,17 @@ app.addEventListener('click', e => {
   const a = b.dataset.a, t = get('timer'), cfg = get('pomo', {focus:25, rest:5});
   if (a === 'examenes' || a === 'pomodoro') { view = a; render(); scrollTo(0, 0); }
   if (a === 'delexam' && confirm('¿Eliminar este examen?')) put(b.dataset.id, 'exam', items[b.dataset.id].data, true);
+  if (a === 'pomo-history-period' && ['day','week','all','unassigned'].includes(b.dataset.k)) {pomoHistoryPeriod=b.dataset.k;pomoEditing='';render();}
+  if (a === 'pomo-show-unassigned') {pomoHistoryPeriod='unassigned';pomoEditing='';render();$('.pomo-history')?.scrollIntoView?.({behavior:'smooth',block:'start'});}
+  if (a === 'pomo-edit-log' && items[b.dataset.id]?.kind==='log'&&!items[b.dataset.id].deleted) {pomoEditing=b.dataset.id;render();$('#pomo-log-edit')?.scrollIntoView?.({behavior:'smooth',block:'nearest'});}
+  if (a === 'pomo-edit-cancel') {pomoEditing='';render();}
+  if (a === 'pomo-delete-log') {
+    const r=items[b.dataset.id];
+    if(r?.kind==='log'&&!r.deleted&&confirm('¿Eliminar esta sesión de '+hours([r])+'? Sus minutos dejarán de contar en las estadísticas.')){
+      if(pomoEditing===r.id)pomoEditing='';put(r.id,'log',r.data,true);
+    }
+  }
+  if(a==='pstart'&&!pomoRequireSubject())return;
   if (a === 'pstart' || a === 'presume') {
     audio ||= new AudioContext(); audio.resume();
     if (window.Notification?.permission === 'default') Notification.requestPermission();
@@ -179,13 +237,29 @@ app.addEventListener('change', e => {
   const el = e.target;
   if (el.id === 'psub') { psub = el.value; ptopic = ''; render(); }
   if (el.id === 'ptopic') ptopic = el.value;
+  if(el.id==='pomo-edit-sub'){
+    const r=items[pomoEditing], next=el.value, topicSelect=$('#pomo-edit-topic');
+    if(r&&topicSelect){const same=next===pomoEditKeep||next===r.data.sub;topicSelect.innerHTML=pomoTopicOptions(next===pomoEditKeep?r.data.sub:next,same?r.data.topic:'',same);}
+  }
   if ((el.id === 'pfocus' || el.id === 'prest') && el.value > 0) put('pomo', 'pomo', {...get('pomo', {focus:25, rest:5}), [el.id === 'pfocus' ? 'focus' : 'rest']: +el.value});
   if (el.dataset.grade && el.validity.valid) put(el.dataset.grade, 'exam', {...items[el.dataset.grade].data, grade: el.value});
 });
 app.addEventListener('submit', e => {
   const f = Object.fromEntries(new FormData(e.target));
   if (e.target.id === 'newexam') put(crypto.randomUUID(), 'exam', f);
-  if (e.target.id === 'manual') addLog(crypto.randomUUID(), +f.min, false, psub, ptopic);
+  if (e.target.id === 'manual' && pomoRequireSubject()) {
+    if(!Number.isSafeInteger(+f.min)||+f.min<1)return alert('Introduce un número entero de minutos mayor que cero.');
+    addLog(crypto.randomUUID(), +f.min, false, psub, pomoTopic(ptopic,psub)?ptopic:'');
+  }
+  if(e.target.id==='pomo-log-edit'){
+    const r=items[e.target.dataset.id];
+    if(!r||r.kind!=='log'||r.deleted)return;
+    const min=+f.min, keep=f.sub===pomoEditKeep&&!pomoSubject(r.data.sub);
+    if(!advValidDate(f.date)||f.date>today()||!Number.isSafeInteger(min)||min<1||(!keep&&!pomoSubject(f.sub)))return alert('Comprueba la fecha, los minutos y la asignatura.');
+    const sub=keep?r.data.sub:f.sub;
+    const topic=pomoTopic(f.topic,sub)?f.topic:sub===r.data.sub&&f.topic===r.data.topic?r.data.topic:'';
+    pomoEditing='';put(r.id,'log',{...r.data,date:f.date,min,sub,topic});
+  }
 });
 
 let month = '', day = '';
@@ -775,7 +849,7 @@ return `<section class="wide hero-panel stats-hero"><div><h2>Estadísticas</h2><
 
 // Apartados y acciones de navegación.
 const ADV_NAV=[['inicio','Mi día','⌂'],['estudio','Estudio','◇'],['tareas','Tareas','✓'],['calendario','Calendario','▦'],['examenes','Exámenes','▤'],['pomodoro','Pomodoro','◷'],['deporte','Deporte','↗'],['objetivos','Objetivos','◎'],['diario','Personal','♡'],['estadisticas','Estadísticas','▥'],['ajustes','Ajustes','⚙']];
-function advancedNav(cfg){return `<nav class="app-nav"><div class="nav-brand"><img class="brand-mark planner-brand-mark" src="planner-icon-192.png" alt=""><div><b>${esc(cfg.app)}</b><small>${esc(cfg.name)} · v4.4</small></div></div><div class="nav-primary">${ADV_NAV.slice(0,5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}<button class="nav-link mobile-more ${ADV_NAV.slice(5).some(x=>x[0]===view)?'main':''}" data-a="adv-nav-more" aria-expanded="${navMore}"><span class="nav-icon" aria-hidden="true">···</span><span>Más</span></button></div><div class="nav-secondary ${navMore?'nav-open':''}">${ADV_NAV.slice(5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}</div></nav>`;}
+function advancedNav(cfg){return `<nav class="app-nav"><div class="nav-brand"><img class="brand-mark planner-brand-mark" src="planner-icon-192.png" alt=""><div><b>${esc(cfg.app)}</b><small>${esc(cfg.name)} · v4.5</small></div></div><div class="nav-primary">${ADV_NAV.slice(0,5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}<button class="nav-link mobile-more ${ADV_NAV.slice(5).some(x=>x[0]===view)?'main':''}" data-a="adv-nav-more" aria-expanded="${navMore}"><span class="nav-icon" aria-hidden="true">···</span><span>Más</span></button></div><div class="nav-secondary ${navMore?'nav-open':''}">${ADV_NAV.slice(5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}</div></nav>`;}
 function advOpenStudy(tab,topic=''){studyTab=tab;view='estudio';if(topic){const t=advValidRecord(topic,'topic');advDraft=t?{sub:t.data.sub,topic:t.id}:{};}else advDraft={};advEdit={};render();scrollTo(0,0);}
 app.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,k=b.dataset.k,r=items[b.dataset.id];if(ADV_NAV.some(x=>x[0]===a)&&navMore){navMore=false;render();}if(a==='adv-nav-more'){navMore=!navMore;render();return;}if(a==='tareas'||a==='estadisticas'){view=a;render();scrollTo(0,0);return;}if(a==='adv-task-period'){taskPeriod=k;render();return;}if(a==='adv-task-edit'&&r?.kind==='task'&&!r.deleted){taskEditId=r.id;view='tareas';render();$('#adv-task-form')?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-task-cancel'){taskEditId='';render();return;}if(a==='adv-task-tomorrow'&&r?.kind==='task'&&!r.deleted){put(r.id,'task',{...r.data,date:addDays(today(),1)});return;}if(a==='adv-subtask'&&r?.kind==='task'&&!r.deleted){const i=+b.dataset.i,st=(r.data.subtasks||[]).map((x,j)=>i===j?{...x,done:!x.done}:x);put(r.id,'task',{...r.data,subtasks:st});return;}if(a==='adv-study-tab'){studyTab=k;advDraft=sub?{sub}:{};advEdit={};render();return;}if(a==='adv-study-open'){advOpenStudy(k);return;}if(a==='adv-topic-test'){advOpenStudy('tests',b.dataset.id);return;}if(a==='adv-topic-question'){advOpenStudy('questions',b.dataset.id);return;}if(a==='adv-review-topic'){advOpenStudy('reviews',b.dataset.id);$('#adv-review-form')?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-record-edit'&&r&&!r.deleted&&['test','question','review'].includes(r.kind)){advEdit[r.kind]=r.id;render();$(`#adv-${r.kind}-form`)?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-record-cancel'){delete advEdit[b.dataset.kind];render();return;}if(a==='adv-record-delete'&&r&&!r.deleted&&['test','question','review'].includes(r.kind)&&confirm('¿Eliminar este registro?')){delete advEdit[r.kind];put(r.id,r.kind,r.data,true);return;}if(a==='adv-question-master'&&r?.kind==='question'&&!r.deleted){put(r.id,'question',{...r.data,mastered:!r.data.mastered});return;}if(a==='adv-quiz-start'){const ids=advQuestionList().filter(advCanQuiz).map(q=>q.id);for(let i=ids.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[ids[i],ids[j]]=[ids[j],ids[i]];}if(ids.length){quiz={ids,index:0,correct:0,answered:0,result:null};render();scrollTo(0,0);}return;}if(a==='adv-quiz-close'){quiz=null;render();return;}if(a==='adv-quiz-next'&&quiz){const q=advValidRecord(quiz.ids[quiz.index],'question');if(quiz.result||!q||!advCanQuiz(q)){quiz.index++;quiz.result=null;render();}return;}if(a==='adv-quiz-answer'&&quiz&&!quiz.result){const q=advValidRecord(quiz.ids[quiz.index],'question'),chosen=b.dataset.key;if(!q||!advCanQuiz(q)||!advQuestionOptions(q).some(o=>o.key===chosen))return;const ok=chosen===q.data.correct;quiz.result={id:q.id,chosen,correct:q.data.correct,ok};quiz.answered++;if(ok)quiz.correct++;put(crypto.randomUUID(),'attempt',{date:today(),question:q.id,sub:q.data.sub,topic:q.data.topic,chosen,correct:q.data.correct,ok});return;}if(a==='adv-calendar-mode'){calendarMode=k;render();return;}if(a==='adv-calendar-today'){day=today();month=day.slice(0,7);render();return;}if(a==='adv-calendar-prev'||a==='adv-calendar-next'){day=addDays(day||today(),(a==='adv-calendar-prev'?-1:1)*(calendarMode==='week'?7:1));month=day.slice(0,7);render();return;}if(a==='adv-calendar-day'||a==='adv-calendar-add'){day=b.dataset.d;month=day.slice(0,7);render();if(a==='adv-calendar-add')$('#newevent')?.scrollIntoView({block:'center',behavior:'smooth'});return;}if(a==='adv-stats-period'){statsPeriod=k;render();return;}});
 app.addEventListener('change',e=>{const el=e.target;if(el.dataset?.advSubject!==undefined){const t=el.form?.querySelector('[data-adv-topic]');if(t)t.innerHTML=opts(topicsOf(el.value),'',t.required?'Seleccionar tema':'Asignatura completa');return;}if(el.id==='adv-task-cat'){taskCat=el.value;render();}if(el.id==='adv-task-search'){taskSearch=el.value;render();}if(el.id==='adv-q-sub'){questionFilter.sub=el.value;questionFilter.topic='';render();}if(el.id==='adv-q-topic'){questionFilter.topic=el.value;render();}if(el.id==='adv-q-mode'){questionFilter.mode=el.value;render();}if(el.id==='adv-q-search'){questionFilter.search=el.value;render();}});
