@@ -179,6 +179,7 @@ function done(h, d) {
   if (h.id === 'habit:pasos') return (get('steps:' + d).n || 0) >= cfg.steps;
   if (h.id === 'habit:estudio') return all('log').some(l => l.data.date === d);
   if (h.id === 'habit:deporte') return [...all('run'), ...all('gym')].some(x => x.data.date === d);
+  if (h.id === 'habit:versiculo' || h.id === 'habit:acto') return all('diary').some(x => x.data.date === d && x.data.type === (h.id === 'habit:acto' ? 'acto' : 'biblia'));
   return false;
 }
 function streak(h) {
@@ -324,6 +325,40 @@ app.addEventListener('submit', e => {
   if (e.target.id === 'newgoal') put(crypto.randomUUID(), 'goal', {...f, order: Date.now(), steps: []});
 });
 
+let dtab = 'personal', dsearch = '';
+const DIARY = {
+  personal: ['Diario', ['Título','Qué ha ocurrido hoy','Qué he aprendido','Qué agradezco','Qué me preocupa','Qué he hecho bien','Qué quiero mejorar','Qué espero de mañana']],
+  biblia: ['Biblia', ['Referencia','Versículo','Cómo lo interpreto','Qué me enseña','Cómo puedo aplicarlo','Reflexión','Tema']],
+  acto: ['Buenos actos', ['Qué he hecho','Qué me ha motivado','Qué he aprendido','Cómo me he sentido']]};
+
+function diaryView() {
+  const fields = DIARY[dtab][1];
+  const list = byDate('diary').filter(x => x.data.type === dtab && JSON.stringify(x.data.f).toLowerCase().includes(dsearch.toLowerCase()));
+  return `<section class="wide"><div class="row">${Object.entries(DIARY).map(([k, v]) => `<button class="${k === dtab ? 'main' : ''}" data-a="dtab" data-k="${k}">${v[0]}</button>`).join('')}</div></section>
+    <section class="wide"><h2>Escribir</h2><small>Rellena solo lo que quieras.</small><form id="newdiary">
+      <input type="date" name="date" value="${today()}" max="${today()}" required aria-label="Fecha">
+      ${fields.map((l, i) => `<textarea name="f${i}" rows="${i && dtab !== 'acto' ? 2 : 1}" placeholder="${l}" aria-label="${l}" ${dtab === 'acto' && !i ? 'required' : ''}></textarea>`).join('')}
+      <div class="row"><button class="main">Guardar</button></div></form></section>
+    <section class="wide"><h2>Anteriores</h2><input id="dsearch" type="search" placeholder="Buscar y pulsar Enter" aria-label="Buscar" value="${esc(dsearch)}">
+      <ul>${list.map(x => `<li><span><small>${es(x.data.date)}</small><br>${fields.map((l, i) => x.data.f[i] ? `<b>${l}:</b> ${esc(x.data.f[i])}<br>` : '').join('')}</span>
+      <button data-a="dfav" data-id="${x.id}" aria-pressed="${!!x.data.fav}" aria-label="Favorita">${x.data.fav ? '★' : '☆'}</button><button data-a="ddel" data-id="${x.id}" aria-label="Eliminar">✕</button></li>`).join('') || '<li><small>Nada todavía.</small></li>'}</ul></section>`;
+}
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const a = b.dataset.a, x = items[b.dataset.id];
+  if (a === 'diario') { view = a; render(); scrollTo(0, 0); }
+  if (a === 'dtab') { dtab = b.dataset.k; dsearch = ''; render(); }
+  if (a === 'dfav') put(x.id, 'diary', {...x.data, fav: !x.data.fav});
+  if (a === 'ddel' && confirm('¿Eliminar esta entrada?')) put(x.id, 'diary', x.data, true);
+});
+app.addEventListener('change', e => { if (e.target.id === 'dsearch') { dsearch = e.target.value; render(); } });
+app.addEventListener('submit', e => {
+  if (e.target.id !== 'newdiary') return;
+  const v = Object.fromEntries(new FormData(e.target)), f = DIARY[dtab][1].map((l, i) => v['f' + i].trim());
+  if (f.some(Boolean)) put(crypto.randomUUID(), 'diary', {type: dtab, date: v.date, f});
+});
+
 function render() {
   if (!user) return;
   const cfg = get('settings', {name:'Natalia', app:'My Life', water:2000, steps:10000, dark:false});
@@ -358,9 +393,9 @@ function render() {
     <label class="row"><input type="checkbox" name="dark" style="width:auto" ${cfg.dark ? 'checked' : ''}> Modo oscuro</label>
     <div class="row"><button class="main">Guardar cambios</button><button type="button" data-a="export">Exportar copia (JSON)</button><button type="button" data-a="out">Cerrar sesión</button></div></form></section>`;
   const left = $('.tabla')?.scrollLeft || 0;
-  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : view === 'habitos' ? habitView() : view === 'calendario' ? calView() : view === 'deporte' ? sportView() : view === 'objetivos' ? goalView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
+  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : view === 'habitos' ? habitView() : view === 'calendario' ? calView() : view === 'deporte' ? sportView() : view === 'objetivos' ? goalView() : view === 'diario' ? diaryView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
   ${view !== 'pomodoro' && get('timer').phase ? `<button class="mini main" data-a="pomodoro" aria-label="Ver temporizador">⏱ <span class="clock2">${clock(remaining(get('timer')))}</span></button>` : ''}
-  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="habitos" class="${view === 'habitos' ? 'main' : ''}">Hábitos</button><button data-a="calendario" class="${view === 'calendario' ? 'main' : ''}">Calendario</button><button data-a="deporte" class="${view === 'deporte' ? 'main' : ''}">Deporte</button><button data-a="objetivos" class="${view === 'objetivos' ? 'main' : ''}">Objetivos</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
+  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="habitos" class="${view === 'habitos' ? 'main' : ''}">Hábitos</button><button data-a="calendario" class="${view === 'calendario' ? 'main' : ''}">Calendario</button><button data-a="deporte" class="${view === 'deporte' ? 'main' : ''}">Deporte</button><button data-a="objetivos" class="${view === 'objetivos' ? 'main' : ''}">Objetivos</button><button data-a="diario" class="${view === 'diario' ? 'main' : ''}">Diario</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
   if ($('.tabla')) $('.tabla').scrollLeft = left;
 }
 

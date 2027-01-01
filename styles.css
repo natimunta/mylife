@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap');
 :root{--bg:#faf7f2;--card:#fff;--ink:#34403a;--soft:#6d776f;--sage:#8fae96;--rose:#f1d5d6;--lav:#e1dcf2;--blue:#d8e8f2;--line:#e8e2d8}
 [data-theme=dark]{--bg:#1d2220;--card:#282f2c;--ink:#eef1ec;--soft:#aab5ad;--rose:#4c3a3d;--lav:#3a3750;--blue:#2e414d;--line:#3a433f}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Poppins,system-ui,sans-serif}
@@ -31,10 +32,15 @@ nav{flex-wrap:nowrap;overflow-x:auto;justify-content:safe center}nav button{flex
 .cal button small{font-size:.6rem;white-space:nowrap;overflow:hidden;background:var(--blue);border-radius:4px;color:var(--ink)}
 .cal button small.ex{background:var(--rose)}.cal .out{opacity:.4}.cal .now{font-weight:600;background:var(--lav)}.cal .sel{border:2px solid var(--sage)}
 textarea{width:100%;margin-top:10px;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px}
-/* Estilo rosa pastel, más sobrio */
-:root{--sage:#e8c6ca;--bg:#faf8f7;--line:#e9e1df}
-button,input,select,textarea{border-radius:8px}
-section{border-radius:10px;box-shadow:none;border:1px solid var(--line)}
-header{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--sage);border-radius:10px}
-h1{font-weight:500}h2{font-weight:500}
-.glasses i{border-radius:3px 3px 6px 6px}
+/* Estilo editorial */
+:root{--bg:#f7f4f3;--card:#fff;--ink:#2b2527;--soft:#766b6e;--sage:#dcb9be;--line:#e3dbdc;--rose:#f0e2e4;--lav:#ede8ec;--blue:#dfe5ea}
+[data-theme=dark]{--bg:#1b1819;--card:#231f21;--ink:#f1ecee;--soft:#b3a8ab;--line:#3a3336;--rose:#4a3438;--lav:#39333a;--blue:#2d3a44}
+body{font:14px/1.55 Inter,system-ui,sans-serif}
+h1,h2,.clock{font-family:Newsreader,Georgia,serif;font-weight:400}h1{font-size:2.2rem}h2{font-size:1.4rem}
+button,input,select,textarea{border-radius:3px}
+section{border-radius:3px;box-shadow:none;border:1px solid var(--line)}
+header{background:none;border:0;border-bottom:1px solid var(--ink);border-radius:0;padding:12px 0 18px}
+button.main{background:var(--sage);color:#2b2527;border:0}
+nav button{border:0;border-bottom:2px solid transparent;border-radius:0}nav button.main{background:none;color:var(--ink);border-bottom-color:#b9848c}
+.glasses i{border-radius:1px 1px 4px 4px}.mini{border-radius:3px}
+progress{height:5px}
