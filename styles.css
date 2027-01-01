@@ -12,3 +12,7 @@ ul{list-style:none;padding:0;margin:0}li{display:flex;gap:8px;align-items:center
 progress{width:100%;accent-color:var(--sage)}small{color:var(--soft)}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:8px;background:var(--card);border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
 .login{max-width:380px;margin:12vh auto;padding:16px;display:grid;gap:10px}
+progress{appearance:none;height:12px;border:0;border-radius:9px;overflow:hidden;background:var(--line)}
+progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress-value{background:var(--sage)}progress::-moz-progress-bar{background:var(--sage)}
+select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px;min-height:44px}
+input[type=color]{width:56px;padding:4px}

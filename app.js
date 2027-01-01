@@ -41,6 +41,36 @@ const taskLi = t => `<li class="${t.data.done ? 'done' : ''}">
   <button data-a="top" data-id="${t.id}" aria-label="Marcar como prioridad" aria-pressed="${!!t.data.top}">${t.data.top ? '★' : '☆'}</button>
   <button data-a="del" data-id="${t.id}" aria-label="Eliminar">✕</button></li>`;
 
+const PHASES = ['Apuntes','Flashcard','1.er subrayado','2.º subrayado','Estudiado','Test','Repaso'];
+const SUBJECTS = [['Periodoncia II','#8fae96'],['Prótesis II','#d99a9e'],['PTD II','#a79bd0'],['Ortodoncia II','#7fa9c4'],['Odontopediatría','#c9a978']];
+let sub = null, filter = '';
+const topicsOf = id => all('topic').filter(t => t.data.sub === id).sort((a, b) => a.data.name.localeCompare(b.data.name, 'es', {numeric:true}));
+const prep = ts => ts.length ? Math.round(ts.reduce((n, t) => n + PHASES.slice(0, 4).filter(p => t.data.phases[p]).length, 0) / (ts.length * 4) * 100) + ' %' : 'sin temas';
+
+function study() {
+  const s = sub && items[sub];
+  if (!s || s.deleted) {
+    const list = all('subject').sort((a, b) => a.data.name.localeCompare(b.data.name, 'es'));
+    return `<section class="wide"><h2>Mis asignaturas</h2>${list.length ? '' : '<button class="main" data-a="seed">Crear mis 5 asignaturas</button>'}
+      <form id="newsub" class="row"><input class="grow" name="name" required placeholder="Nueva asignatura" aria-label="Nueva asignatura"><button class="main">Añadir</button></form></section>` +
+      list.map(x => { const ts = topicsOf(x.id); return `<section style="border-top:8px solid ${esc(x.data.color)}"><h2>${esc(x.data.name)}</h2>
+        <p>${ts.length} temas, ${ts.filter(t => t.data.phases.Estudiado).length} estudiados<br>Material preparado: ${prep(ts)}</p>
+        <button data-a="open" data-id="${x.id}">Ver temas</button></section>`; }).join('');
+  }
+  const ts = topicsOf(s.id), rated = ts.filter(t => t.data.level);
+  const shown = ts.filter(t => !filter || !t.data.phases[filter]);
+  return `<section class="wide" style="border-top:8px solid ${esc(s.data.color)}"><div class="row"><button data-a="back">Volver</button><h2 class="grow">${esc(s.data.name)}</h2></div>
+    <div class="row"><button data-a="rename" data-id="${s.id}">Renombrar</button><label>Color <input type="color" id="color" value="${esc(s.data.color)}"></label><button data-a="delsub" data-id="${s.id}">Eliminar</button></div>
+    <p>Material preparado: ${prep(ts)}. Dominio medio: ${rated.length ? (rated.reduce((n, t) => n + t.data.level, 0) / rated.length).toFixed(1) + ' de 5' : 'sin valorar'}.<br>
+    <small>${PHASES.map(p => `${p}: ${ts.filter(t => t.data.phases[p]).length}/${ts.length}`).join(', ')}</small></p>
+    <form id="newtopic" class="row"><input class="grow" name="name" required placeholder="Nombre del tema (ej. 1. Diagnóstico)" aria-label="Nombre del tema"><input class="grow" name="pages" type="number" min="0" placeholder="Páginas" aria-label="Páginas"><button class="main">Añadir tema</button></form>
+    <label class="row">Mostrar <select id="filter"><option value="">todos los temas</option>${PHASES.map(p => `<option value="${p}" ${filter === p ? 'selected' : ''}>pendientes de: ${p}</option>`).join('')}</select></label></section>` +
+    shown.map(t => `<section class="wide"><div class="row"><h2 class="grow">${esc(t.data.name)} <small>${t.data.pages ? esc(t.data.pages) + ' págs.' : ''}</small></h2>
+      <button data-a="rename" data-id="${t.id}">Renombrar</button><button data-a="deltopic" data-id="${t.id}" aria-label="Eliminar tema">✕</button></div>
+      <div class="row">${PHASES.map(p => { const d = t.data.phases[p]; return `<button class="${d ? 'main' : ''}" aria-pressed="${!!d}" data-a="phase" data-id="${t.id}" data-p="${p}">${d ? '✓ ' : ''}${p}${d ? ` <small>${d.slice(8)}/${d.slice(5, 7)}</small>` : ''}</button>`; }).join('')}</div>
+      <div class="row">Dominio ${[1,2,3,4,5].map(n => `<button class="${t.data.level === n ? 'main' : ''}" aria-pressed="${t.data.level === n}" data-a="level" data-id="${t.id}" data-n="${n}">${n}</button>`).join('')}</div></section>`).join('');
+}
+
 function render() {
   if (!user) return;
   const cfg = get('settings', {name:'Natalia', app:'My Life', water:2000, steps:10000, dark:false});
@@ -72,14 +102,21 @@ function render() {
     <label>Objetivo de pasos<input name="steps" type="number" min="1" value="${cfg.steps}" required></label>
     <label class="row"><input type="checkbox" name="dark" style="width:auto" ${cfg.dark ? 'checked' : ''}> Modo oscuro</label>
     <div class="row"><button class="main">Guardar cambios</button><button type="button" data-a="export">Exportar copia (JSON)</button><button type="button" data-a="out">Cerrar sesión</button></div></form></section>`;
-  app.innerHTML = `<main>${view === 'inicio' ? home : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
-  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
+  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
+  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
 }
 
 app.addEventListener('click', async e => {
   const b = e.target.closest('[data-a]'); if (!b) return;
   const a = b.dataset.a, r = items[b.dataset.id];
-  if (a === 'inicio' || a === 'ajustes') { view = a; render(); }
+  if (a === 'inicio' || a === 'ajustes' || a === 'estudio') { view = a; sub = null; render(); }
+  if (a === 'seed') SUBJECTS.forEach(([name, color], i) => put('subject:' + i, 'subject', {name, color}));
+  if (a === 'open' || a === 'back') { sub = a === 'open' ? r.id : null; filter = ''; render(); scrollTo(0, 0); }
+  if (a === 'rename') { const name = prompt('Nuevo nombre', r.data.name)?.trim(); if (name) put(r.id, r.kind, {...r.data, name}); }
+  if (a === 'delsub' && confirm('¿Eliminar la asignatura y todos sus temas?')) { topicsOf(r.id).forEach(t => put(t.id, 'topic', t.data, true)); sub = null; put(r.id, 'subject', r.data, true); }
+  if (a === 'deltopic' && confirm('¿Eliminar este tema?')) put(r.id, 'topic', r.data, true);
+  if (a === 'phase') { const phases = {...r.data.phases}, p = b.dataset.p; if (phases[p]) delete phases[p]; else phases[p] = today(); put(r.id, 'topic', {...r.data, phases}); }
+  if (a === 'level') put(r.id, 'topic', {...r.data, level: r.data.level === +b.dataset.n ? 0 : +b.dataset.n});
   if (a === 'water') put(crypto.randomUUID(), 'water', {date: today(), ml: +b.dataset.ml});
   if (a === 'unwater') {
     const last = all('water').filter(w => w.data.date === today()).sort((x, y) => x.updated_at.localeCompare(y.updated_at)).pop();
@@ -102,6 +139,8 @@ app.addEventListener('click', async e => {
   }
 });
 app.addEventListener('change', e => {
+  if (e.target.id === 'filter') { filter = e.target.value; render(); }
+  if (e.target.id === 'color') put(sub, 'subject', {...items[sub].data, color: e.target.value});
   if (e.target.id === 'intent') put('int:' + today(), 'intent', {text: e.target.value});
   if (e.target.id === 'steps' && e.target.validity.valid)
     put('steps:' + today(), 'steps', {n: +e.target.value}, e.target.value === '');
@@ -109,6 +148,8 @@ app.addEventListener('change', e => {
 app.addEventListener('submit', async e => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
+  if (e.target.id === 'newsub') put(crypto.randomUUID(), 'subject', {name: f.name, color: '#8fae96'});
+  if (e.target.id === 'newtopic') put(crypto.randomUUID(), 'topic', {sub, name: f.name, pages: f.pages, phases: {}});
   if (e.target.id === 'add') put(crypto.randomUUID(), 'task', f);
   if (e.target.id === 'cfg') { view = 'inicio'; put('settings', 'settings', {...f, water:+f.water, steps:+f.steps, dark:!!f.dark}); }
   if (e.target.id === 'login') {
