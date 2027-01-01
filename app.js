@@ -31,7 +31,7 @@ async function sync() {
     save(); status = 'Sincronizado';
   } catch (e) { status = 'Sin sincronizar: se reintentará'; }
   busy = false;
-  if (!document.activeElement.matches('input')) render();
+  if (!document.activeElement.matches('input,select')) render();
   if (status === 'Sincronizado' && Object.values(items).some(r => r.pending)) sync();
 }
 
@@ -73,6 +73,95 @@ function study() {
     `</tbody></table></div></section>`;
 }
 
+let psub = '', ptopic = '', audio, closing = false;
+const days = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5);
+const exams = () => all('exam').sort((a, b) => a.data.date.localeCompare(b.data.date));
+const subName = id => get(id).name || 'Sin asignatura';
+const opts = (list, sel, empty) => `<option value="">${empty}</option>` + list.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.data.name)}</option>`).join('');
+const hours = logs => { const m = logs.reduce((a, l) => a + l.data.min, 0); return `${Math.floor(m / 60)} h ${m % 60} min`; };
+const remaining = t => t.end ? Math.max(0, t.end - Date.now()) : t.left || 0;
+const clock = ms => { const n = Math.ceil(ms / 1000); return `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; };
+
+function examView() {
+  return `<section class="wide"><h2>Nuevo examen</h2><form id="newexam" class="row">
+    <select name="sub" required aria-label="Asignatura">${opts(all('subject'), '', 'Asignatura')}</select><input class="grow" type="date" name="date" required aria-label="Fecha"><input type="time" name="time" aria-label="Hora" style="width:auto">
+    <input class="grow" name="place" placeholder="Lugar" aria-label="Lugar"><select name="type" aria-label="Tipo">${['Test','Desarrollo','Oral','Práctico','Otro'].map(x => `<option>${x}</option>`).join('')}</select>
+    <input class="grow" type="number" step="0.1" min="0" max="10" name="target" placeholder="Nota objetivo" aria-label="Nota objetivo"><button class="main">Añadir examen</button></form></section>` +
+    (exams().map(x => { const e = x.data, n = days(e.date), ts = topicsOf(e.sub), left = ts.filter(t => !t.data.phases.Estudiado), pages = left.reduce((a, t) => a + (+t.data.pages || 0), 0);
+      return `<section><h2>${esc(subName(e.sub))}</h2><p><b>${n > 1 ? `Faltan ${n} días` : n === 1 ? 'Es mañana' : n === 0 ? 'Es hoy' : 'Ya pasado'}</b><br>${e.date.split('-').reverse().join('/')} ${esc(e.time)} ${esc(e.place)} (${esc(e.type)})${e.target ? '. Objetivo: ' + esc(e.target) : ''}</p>
+      <p>${ts.length ? `${left.length} temas y ${pages} páginas por estudiar. ${n > 0 && left.length ? `Unos ${Math.ceil(left.length / n)} temas o ${Math.ceil(pages / n)} páginas al día.` : ''}` : 'Añade temas a la asignatura para ver el ritmo diario.'}</p>
+      <div class="row"><input class="grow" type="number" step="0.01" min="0" max="10" data-grade="${x.id}" value="${esc(e.grade)}" placeholder="Nota obtenida" aria-label="Nota obtenida"><button data-a="delexam" data-id="${x.id}">Eliminar</button></div></section>`; }).join(''));
+}
+
+function pomoView() {
+  const t = get('timer'), cfg = get('pomo', {focus:25, rest:5}), running = !!t.end, paused = !t.end && t.phase === 'focus';
+  const logs = all('log'), d = today(), week = logs.filter(l => { const n = days(l.data.date); return n <= 0 && n > -7; });
+  const idle = !t.phase;
+  return `<section class="wide" style="text-align:center"><h2>${t.phase === 'break' ? 'Descanso' : 'Concentración'}</h2>
+    <div class="clock">${clock(idle ? cfg.focus * 60000 : remaining(t))}</div>
+    <div class="row" style="justify-content:center">${idle ? '<button class="main" data-a="pstart">Empezar</button>' : `<button class="main" data-a="${running ? 'ppause' : 'presume'}">${running ? 'Pausar' : 'Seguir'}</button>
+      ${running || paused ? (t.phase === 'focus' ? '<button data-a="pend">Terminar y guardar</button>' : '') : ''}<button data-a="pcancel">${t.phase === 'break' ? 'Saltar descanso' : 'Descartar'}</button>`}</div></section>
+    <section><h2>Qué voy a estudiar</h2><div class="row"><select class="grow" id="psub" aria-label="Asignatura">${opts(all('subject'), psub, 'Asignatura')}</select>
+      <select class="grow" id="ptopic" aria-label="Tema">${opts(topicsOf(psub), ptopic, 'Tema')}</select></div>
+      <div class="row"><label>Estudio (min) <input type="number" min="1" max="180" id="pfocus" value="${cfg.focus}"></label><label>Descanso (min) <input type="number" min="1" max="60" id="prest" value="${cfg.rest}"></label></div>
+      <form id="manual" class="row"><input class="grow" type="number" min="1" name="min" required placeholder="Minutos a mano" aria-label="Minutos a mano"><button>Registrar</button></form></section>
+    <section><h2>Horas de estudio</h2><p>Hoy: ${hours(logs.filter(l => l.data.date === d))} (${logs.filter(l => l.data.date === d && l.data.pomo).length} pomodoros)<br>Últimos 7 días: ${hours(week)}<br>Total: ${hours(logs)}</p>
+      <ul>${all('subject').map(x => `<li><span>${esc(x.data.name)}</span>${hours(logs.filter(l => l.data.sub === x.id))}</li>`).join('')}</ul></section>`;
+}
+
+const addLog = (id, min, pomo, sub, topic) => put(id, 'log', {date: today(), min, pomo, sub, topic});
+function beep() {
+  if (!audio) return;
+  [0, .4, .8].forEach(w => { const o = audio.createOscillator(); o.connect(audio.destination); o.frequency.value = 880; o.start(audio.currentTime + w); o.stop(audio.currentTime + w + .25); });
+}
+function finish(min) {
+  const t = get('timer'), cfg = get('pomo', {focus:25, rest:5});
+  if (min) addLog('log:' + t.start, min, min >= t.mins, t.sub, t.topic);
+  put('timer', 'timer', {phase:'break', left: cfg.rest * 60000});
+}
+setInterval(() => {
+  if (!user || closing) return;
+  const t = get('timer'), ms = remaining(t);
+  document.querySelectorAll('.clock').forEach(c => { if (t.phase) c.textContent = clock(ms); });
+  document.querySelectorAll('.clock2').forEach(c => c.textContent = clock(ms));
+  if (!t.end || ms > 0) return;
+  closing = true;
+  beep();
+  try { if (Notification.permission === 'granted') new Notification(t.phase === 'focus' ? 'Pomodoro terminado' : 'Fin del descanso'); } catch {}
+  if (t.phase === 'focus') finish(Date.now() - t.end < 300000 || confirm('El temporizador terminó hace rato. ¿Cuento la sesión como estudiada?') ? t.mins : 0);
+  else put('timer', 'timer', {});
+  closing = false;
+}, 1000);
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const a = b.dataset.a, t = get('timer'), cfg = get('pomo', {focus:25, rest:5});
+  if (a === 'examenes' || a === 'pomodoro') { view = a; render(); scrollTo(0, 0); }
+  if (a === 'delexam' && confirm('¿Eliminar este examen?')) put(b.dataset.id, 'exam', items[b.dataset.id].data, true);
+  if (a === 'pstart' || a === 'presume') {
+    audio ||= new AudioContext(); audio.resume();
+    if (window.Notification?.permission === 'default') Notification.requestPermission();
+    navigator.wakeLock?.request('screen').catch(() => {});
+  }
+  if (a === 'pstart') put('timer', 'timer', {phase:'focus', mins: cfg.focus, end: Date.now() + cfg.focus * 60000, start: Date.now(), sub: psub, topic: ptopic});
+  if (a === 'ppause') put('timer', 'timer', {...t, end: null, left: remaining(t)});
+  if (a === 'presume') put('timer', 'timer', {...t, end: Date.now() + t.left});
+  if (a === 'pend') finish(Math.floor((t.mins * 60000 - remaining(t)) / 60000));
+  if (a === 'pcancel') put('timer', 'timer', {});
+});
+app.addEventListener('change', e => {
+  const el = e.target;
+  if (el.id === 'psub') { psub = el.value; ptopic = ''; render(); }
+  if (el.id === 'ptopic') ptopic = el.value;
+  if ((el.id === 'pfocus' || el.id === 'prest') && el.value > 0) put('pomo', 'pomo', {...get('pomo', {focus:25, rest:5}), [el.id === 'pfocus' ? 'focus' : 'rest']: +el.value});
+  if (el.dataset.grade && el.validity.valid) put(el.dataset.grade, 'exam', {...items[el.dataset.grade].data, grade: el.value});
+});
+app.addEventListener('submit', e => {
+  const f = Object.fromEntries(new FormData(e.target));
+  if (e.target.id === 'newexam') put(crypto.randomUUID(), 'exam', f);
+  if (e.target.id === 'manual') addLog(crypto.randomUUID(), +f.min, false, psub, ptopic);
+});
+
 function render() {
   if (!user) return;
   const cfg = get('settings', {name:'Natalia', app:'My Life', water:2000, steps:10000, dark:false});
@@ -88,6 +177,7 @@ function render() {
   const home = `
   <header class="wide"><h1>${h < 6 || h >= 21 ? 'Buenas noches' : h < 14 ? 'Buenos días' : 'Buenas tardes'}, ${esc(cfg.name)}</h1>
     <div>${new Intl.DateTimeFormat('es-ES', {dateStyle:'full', timeZone:'Europe/Madrid'}).format(new Date())}</div>
+    ${exams().find(x => days(x.data.date) >= 0) ? (x => `<div>Próximo examen: ${esc(subName(x.data.sub))}, en ${days(x.data.date)} días</div>`)(exams().find(x => days(x.data.date) >= 0)) : ''}
     <div class="row"><input id="intent" aria-label="Intención del día" placeholder="Mi intención para hoy" value="${esc(get('int:' + d).text)}"></div></header>
   <section><h2>Agua</h2><div class="glasses" aria-hidden="true">${Array.from({length:8}, (_, i) => `<i class="${i < full ? 'full' : ''}"></i>`).join('')}</div>
     <p>${ml} de ${cfg.water} ml</p><div class="row"><button class="main" data-a="water" data-ml="250">+250 ml</button><button class="main" data-a="water" data-ml="500">+500 ml</button><button data-a="unwater">Deshacer</button></div></section>
@@ -105,8 +195,9 @@ function render() {
     <label class="row"><input type="checkbox" name="dark" style="width:auto" ${cfg.dark ? 'checked' : ''}> Modo oscuro</label>
     <div class="row"><button class="main">Guardar cambios</button><button type="button" data-a="export">Exportar copia (JSON)</button><button type="button" data-a="out">Cerrar sesión</button></div></form></section>`;
   const left = $('.tabla')?.scrollLeft || 0;
-  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
-  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
+  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
+  ${view !== 'pomodoro' && get('timer').phase ? `<button class="mini main" data-a="pomodoro" aria-label="Ver temporizador">⏱ <span class="clock2">${clock(remaining(get('timer')))}</span></button>` : ''}
+  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
   if ($('.tabla')) $('.tabla').scrollLeft = left;
 }
 
