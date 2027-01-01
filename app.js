@@ -65,10 +65,12 @@ function study() {
     <small>${PHASES.map(p => `${p}: ${ts.filter(t => t.data.phases[p]).length}/${ts.length}`).join(', ')}</small></p>
     <form id="newtopic" class="row"><input class="grow" name="name" required placeholder="Nombre del tema (ej. 1. Diagnóstico)" aria-label="Nombre del tema"><input class="grow" name="pages" type="number" min="0" placeholder="Páginas" aria-label="Páginas"><button class="main">Añadir tema</button></form>
     <label class="row">Mostrar <select id="filter"><option value="">todos los temas</option>${PHASES.map(p => `<option value="${p}" ${filter === p ? 'selected' : ''}>pendientes de: ${p}</option>`).join('')}</select></label></section>` +
-    shown.map(t => `<section class="wide"><div class="row"><h2 class="grow">${esc(t.data.name)} <small>${t.data.pages ? esc(t.data.pages) + ' págs.' : ''}</small></h2>
-      <button data-a="rename" data-id="${t.id}">Renombrar</button><button data-a="deltopic" data-id="${t.id}" aria-label="Eliminar tema">✕</button></div>
-      <div class="row">${PHASES.map(p => { const d = t.data.phases[p]; return `<button class="${d ? 'main' : ''}" aria-pressed="${!!d}" data-a="phase" data-id="${t.id}" data-p="${p}">${d ? '✓ ' : ''}${p}${d ? ` <small>${d.slice(8)}/${d.slice(5, 7)}</small>` : ''}</button>`; }).join('')}</div>
-      <div class="row">Dominio ${[1,2,3,4,5].map(n => `<button class="${t.data.level === n ? 'main' : ''}" aria-pressed="${t.data.level === n}" data-a="level" data-id="${t.id}" data-n="${n}">${n}</button>`).join('')}</div></section>`).join('');
+    `<section class="wide"><div class="tabla"><table><thead><tr><th>Tema</th><th>Págs.</th>${PHASES.map(p => `<th>${p}</th>`).join('')}<th>Dominio</th><th></th></tr></thead><tbody>` +
+    shown.map(t => `<tr><th><button data-a="rename" data-id="${t.id}" title="Renombrar">${esc(t.data.name)}</button></th><td>${esc(t.data.pages)}</td>
+      ${PHASES.map(p => { const d = t.data.phases[p]; return `<td><button class="${d ? 'main' : ''}" aria-pressed="${!!d}" aria-label="${p}" data-a="phase" data-id="${t.id}" data-p="${p}">${d ? `✓<small>${d.slice(8)}/${d.slice(5, 7)}</small>` : ''}</button></td>`; }).join('')}
+      <td><select data-level="${t.id}" aria-label="Dominio"><option value="0">–</option>${[1,2,3,4,5].map(n => `<option ${t.data.level === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+      <td><button data-a="deltopic" data-id="${t.id}" aria-label="Eliminar tema">✕</button></td></tr>`).join('') +
+    `</tbody></table></div></section>`;
 }
 
 function render() {
@@ -102,8 +104,10 @@ function render() {
     <label>Objetivo de pasos<input name="steps" type="number" min="1" value="${cfg.steps}" required></label>
     <label class="row"><input type="checkbox" name="dark" style="width:auto" ${cfg.dark ? 'checked' : ''}> Modo oscuro</label>
     <div class="row"><button class="main">Guardar cambios</button><button type="button" data-a="export">Exportar copia (JSON)</button><button type="button" data-a="out">Cerrar sesión</button></div></form></section>`;
+  const left = $('.tabla')?.scrollLeft || 0;
   app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
   <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
+  if ($('.tabla')) $('.tabla').scrollLeft = left;
 }
 
 app.addEventListener('click', async e => {
@@ -139,6 +143,8 @@ app.addEventListener('click', async e => {
   }
 });
 app.addEventListener('change', e => {
+  const lv = e.target.dataset.level;
+  if (lv) put(lv, 'topic', {...items[lv].data, level: +e.target.value});
   if (e.target.id === 'filter') { filter = e.target.value; render(); }
   if (e.target.id === 'color') put(sub, 'subject', {...items[sub].data, color: e.target.value});
   if (e.target.id === 'intent') put('int:' + today(), 'intent', {text: e.target.value});

@@ -16,3 +16,8 @@ progress{appearance:none;height:12px;border:0;border-radius:9px;overflow:hidden;
 progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress-value{background:var(--sage)}progress::-moz-progress-bar{background:var(--sage)}
 select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px;min-height:44px}
 input[type=color]{width:56px;padding:4px}
+main>*{min-width:0}.tabla{overflow-x:auto}table{border-collapse:collapse;width:100%}
+th,td{border-bottom:1px solid var(--line);padding:4px;text-align:center;font-size:.8rem}
+th:first-child{position:sticky;left:0;background:var(--card);text-align:left;min-width:130px;max-width:220px}
+th:first-child button{border:0;text-align:left;padding:4px}
+td button{width:46px;padding:2px;line-height:1.1}td button small{display:block;font-size:.65rem;color:inherit}td select{padding:4px}
