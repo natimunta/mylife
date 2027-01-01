@@ -104,7 +104,7 @@ function pomoView() {
     <section><h2>Qué voy a estudiar</h2><div class="row"><select class="grow" id="psub" aria-label="Asignatura">${opts(all('subject'), psub, 'Asignatura')}</select>
       <select class="grow" id="ptopic" aria-label="Tema">${opts(topicsOf(psub), ptopic, 'Tema')}</select></div>
       <div class="row"><label>Estudio (min) <input type="number" min="1" max="180" id="pfocus" value="${cfg.focus}"></label><label>Descanso (min) <input type="number" min="1" max="60" id="prest" value="${cfg.rest}"></label></div>
-      <form id="manual" class="row"><input class="grow" type="number" min="1" name="min" required placeholder="Minutos a mano" aria-label="Minutos a mano"><button>Registrar</button></form></section>
+      <p><small>¿Has estudiado sin el temporizador? Apunta aquí los minutos para que sumen.</small></p><form id="manual" class="row"><input class="grow" type="number" min="1" name="min" required placeholder="Minutos estudiados" aria-label="Minutos estudiados sin temporizador"><button>Sumar</button></form></section>
     <section><h2>Horas de estudio</h2><p>Hoy: ${hours(logs.filter(l => l.data.date === d))} (${logs.filter(l => l.data.date === d && l.data.pomo).length} pomodoros)<br>Últimos 7 días: ${hours(week)}<br>Total: ${hours(logs)}</p>
       <ul>${all('subject').map(x => `<li><span>${esc(x.data.name)}</span>${hours(logs.filter(l => l.data.sub === x.id))}</li>`).join('')}</ul></section>`;
 }
@@ -112,7 +112,12 @@ function pomoView() {
 const addLog = (id, min, pomo, sub, topic) => put(id, 'log', {date: today(), min, pomo, sub, topic});
 function beep() {
   if (!audio) return;
-  [0, .4, .8].forEach(w => { const o = audio.createOscillator(); o.connect(audio.destination); o.frequency.value = 880; o.start(audio.currentTime + w); o.stop(audio.currentTime + w + .25); });
+  [523.25, 659.25, 783.99].forEach((f, i) => {
+    const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime + i * .35;
+    o.frequency.value = f; o.connect(g); g.connect(audio.destination);
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(.18, at + .05); g.gain.exponentialRampToValueAtTime(.001, at + 1.6);
+    o.start(at); o.stop(at + 1.7);
+  });
 }
 function finish(min) {
   const t = get('timer'), cfg = get('pomo', {focus:25, rest:5});
