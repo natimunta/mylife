@@ -1,8 +1,8 @@
-/* My Life 4.1 — actualización en red y respaldo sin conexión.
+/* Natalia's Planner 4.2 — actualización en red y respaldo sin conexión.
    Solo guarda recursos estáticos, nunca peticiones de Supabase ni datos de usuario. */
-const CACHE = 'mylife-static-v4.1-20270101';
+const CACHE = 'mylife-static-v4.2-20270101';
 const SCOPE = new URL(self.registration.scope);
-const SHELL = ['index.html', 'app.js', 'styles.css', 'config.js'];
+const SHELL = ['index.html', 'app.js', 'styles.css', 'config.js', 'planner.webmanifest', 'planner-icon-192.png', 'planner-icon-512.png', 'planner-favicon.png', 'planner-apple-touch.png', 'planner-maskable-512.png', 'favicon.ico'];
 const STATIC = new Set([...SHELL, 'manifest.webmanifest', 'manifest.json',
   'icon-192.png', 'icon-512.png', 'icon.svg', 'favicon.ico']);
 const href = name => new URL(name, SCOPE).href;
@@ -64,7 +64,7 @@ self.addEventListener('fetch', event => {
     if (!url.pathname.startsWith(SCOPE.pathname)) return;
     const relative = url.pathname.slice(SCOPE.pathname.length);
     if (STATIC.has(relative)) {
-      event.respondWith(fresh(request, url.href));
+      event.respondWith(fresh(request, url.href,href(relative)));
     }
     return;
   }

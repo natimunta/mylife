@@ -70,3 +70,11 @@ main[data-view="deporte"]>section:not(.hero-panel)>h2:first-child:before,main[da
 .personal-nav{padding:9px 13px}.personal-nav .personal-tabs{margin-top:0}
 @media(min-width:1050px){main[data-view]:not([data-view="inicio"]):not([data-view="tareas"])>section:not(.hero-panel):not(.overview-section)>h2:first-child{font-size:1.32rem}}
 @media(max-width:800px){.section-hero{padding:24px 18px;gap:10px;min-height:151px;border-radius:24px 24px 62px 24px}.section-hero-content{gap:10px;align-items:flex-start;flex-direction:column}.section-hero h1{font-size:clamp(1.9rem,8vw,2.65rem);margin-bottom:5px}.section-hero p{font-size:.8rem;line-height:1.35}.section-hero-icon{width:39px;height:39px;flex:0 0 39px;font-size:1.25rem;border-radius:13px 13px 5px 13px}.section-hero-orb{flex-basis:87px;height:87px;padding:7px;border-width:3px}.section-hero-orb strong{font-size:1.3rem}.section-hero-orb small{font-size:.59rem;max-width:72px}.section-hero-orb>span{font-size:1.9rem}.section-hero:before{right:-70px}.section-hero:after{right:-160px}.personal-nav{padding:8px}.personal-nav .segmented{gap:4px}.personal-nav .segmented button{flex:1 1 29%}}
+
+/* V4.2 · Identidad Natalia's Planner */
+.planner-brand-mark{display:block;width:44px;height:44px;flex:0 0 44px;object-fit:contain;background:none;box-shadow:0 6px 16px var(--pink-shadow);border-radius:11px}
+.nav-brand b{font-size:clamp(1rem,1.35vw,1.18rem);line-height:1.13}
+.planner-login{position:relative;text-align:center;gap:14px;padding-top:36px}
+.planner-login .login-logo{width:85px;height:85px;object-fit:contain;align-self:center;box-shadow:0 8px 25px var(--pink-shadow);border-radius:21px}
+.planner-login h1{font-size:clamp(1.95rem,5vw,2.7rem);line-height:1.12;letter-spacing:-.043em;margin:4px 0 17px}
+.planner-login input{text-align:left}

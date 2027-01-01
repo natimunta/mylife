@@ -3,8 +3,29 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 const today = () => new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/Madrid'}).format(new Date());
 let db, user, items = {}, view = 'inicio', status = '', busy = false;
 
-const CFG_DEFAULTS={name:'Natalia',app:'My Life',water:2000,steps:10000,dark:false,waterNormal:250,waterLarge:400,waterBottle:710};
-const settingsOf=()=>({...CFG_DEFAULTS,...get('settings',{})});
+const BRAND_NAME="Natalia's Planner";
+const CFG_DEFAULTS={name:'Natalia',app:BRAND_NAME,water:2000,steps:10000,dark:false,waterNormal:250,waterLarge:400,waterBottle:710};
+const settingsOf=()=>{
+  const cfg={...CFG_DEFAULTS,...get('settings',{})};
+  if(/^my life$/i.test(String(cfg.app||'').trim())||!cfg.app)cfg.app=BRAND_NAME;
+  return cfg;
+};
+// The existing index.html and configuration need not change.
+function installPlannerBrand(){
+  document.title=BRAND_NAME;
+  if(!document.head||!document.querySelectorAll||!document.createElement)return;
+  const setLink=(rel,href,attrs={})=>{
+    const link=document.createElement('link');link.rel=rel;link.href=href;
+    for(const [k,v] of Object.entries(attrs))link.setAttribute(k,v);
+    document.head.appendChild(link);
+  };
+  document.querySelectorAll('link[rel~="icon"],link[rel="apple-touch-icon"],link[rel="manifest"]').forEach(link=>link.remove());
+  setLink('icon','favicon.ico?v=42',{type:'image/x-icon'});
+  setLink('icon','planner-favicon.png?v=42',{type:'image/png',sizes:'64x64'});
+  setLink('apple-touch-icon','planner-apple-touch.png?v=42',{sizes:'180x180'});
+  setLink('manifest','planner.webmanifest?v=42');
+}
+installPlannerBrand();
 const store = () => 'mylife:' + user.id;
 const save = () => localStorage.setItem(store(), JSON.stringify(items));
 const get = (id, d = {}) => items[id] && !items[id].deleted ? items[id].data : d;
@@ -618,7 +639,7 @@ return `<section class="wide hero-panel stats-hero"><div><h2>Estadísticas</h2><
 
 // Apartados y acciones de navegación.
 const ADV_NAV=[['inicio','Mi día','⌂'],['estudio','Estudio','◇'],['tareas','Tareas','✓'],['calendario','Calendario','▦'],['examenes','Exámenes','▤'],['pomodoro','Pomodoro','◷'],['deporte','Deporte','↗'],['objetivos','Objetivos','◎'],['diario','Personal','♡'],['estadisticas','Estadísticas','▥'],['ajustes','Ajustes','⚙']];
-function advancedNav(cfg){return `<nav class="app-nav"><div class="nav-brand"><div class="brand-mark">M<span>♥</span></div><div><b>${esc(cfg.app)}</b><small>${esc(cfg.name)} · v4.1</small></div></div><div class="nav-primary">${ADV_NAV.slice(0,5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}<button class="nav-link mobile-more ${ADV_NAV.slice(5).some(x=>x[0]===view)?'main':''}" data-a="adv-nav-more" aria-expanded="${navMore}"><span class="nav-icon" aria-hidden="true">···</span><span>Más</span></button></div><div class="nav-secondary ${navMore?'nav-open':''}">${ADV_NAV.slice(5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}</div></nav>`;}
+function advancedNav(cfg){return `<nav class="app-nav"><div class="nav-brand"><img class="brand-mark planner-brand-mark" src="planner-icon-192.png" alt=""><div><b>${esc(cfg.app)}</b><small>${esc(cfg.name)} · v4.2</small></div></div><div class="nav-primary">${ADV_NAV.slice(0,5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}<button class="nav-link mobile-more ${ADV_NAV.slice(5).some(x=>x[0]===view)?'main':''}" data-a="adv-nav-more" aria-expanded="${navMore}"><span class="nav-icon" aria-hidden="true">···</span><span>Más</span></button></div><div class="nav-secondary ${navMore?'nav-open':''}">${ADV_NAV.slice(5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}</div></nav>`;}
 function advOpenStudy(tab,topic=''){studyTab=tab;view='estudio';if(topic){const t=advValidRecord(topic,'topic');advDraft=t?{sub:t.data.sub,topic:t.id}:{};}else advDraft={};advEdit={};render();scrollTo(0,0);}
 app.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,k=b.dataset.k,r=items[b.dataset.id];if(ADV_NAV.some(x=>x[0]===a)&&navMore){navMore=false;render();}if(a==='adv-nav-more'){navMore=!navMore;render();return;}if(a==='tareas'||a==='estadisticas'){view=a;render();scrollTo(0,0);return;}if(a==='adv-task-period'){taskPeriod=k;render();return;}if(a==='adv-task-edit'&&r?.kind==='task'&&!r.deleted){taskEditId=r.id;view='tareas';render();$('#adv-task-form')?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-task-cancel'){taskEditId='';render();return;}if(a==='adv-task-tomorrow'&&r?.kind==='task'&&!r.deleted){put(r.id,'task',{...r.data,date:addDays(today(),1)});return;}if(a==='adv-subtask'&&r?.kind==='task'&&!r.deleted){const i=+b.dataset.i,st=(r.data.subtasks||[]).map((x,j)=>i===j?{...x,done:!x.done}:x);put(r.id,'task',{...r.data,subtasks:st});return;}if(a==='adv-study-tab'){studyTab=k;advDraft=sub?{sub}:{};advEdit={};render();return;}if(a==='adv-study-open'){advOpenStudy(k);return;}if(a==='adv-topic-test'){advOpenStudy('tests',b.dataset.id);return;}if(a==='adv-topic-question'){advOpenStudy('questions',b.dataset.id);return;}if(a==='adv-review-topic'){advOpenStudy('reviews',b.dataset.id);$('#adv-review-form')?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-record-edit'&&r&&!r.deleted&&['test','question','review'].includes(r.kind)){advEdit[r.kind]=r.id;render();$(`#adv-${r.kind}-form`)?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-record-cancel'){delete advEdit[b.dataset.kind];render();return;}if(a==='adv-record-delete'&&r&&!r.deleted&&['test','question','review'].includes(r.kind)&&confirm('¿Eliminar este registro?')){delete advEdit[r.kind];put(r.id,r.kind,r.data,true);return;}if(a==='adv-question-master'&&r?.kind==='question'&&!r.deleted){put(r.id,'question',{...r.data,mastered:!r.data.mastered});return;}if(a==='adv-quiz-start'){const ids=advQuestionList().filter(advCanQuiz).map(q=>q.id);for(let i=ids.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[ids[i],ids[j]]=[ids[j],ids[i]];}if(ids.length){quiz={ids,index:0,correct:0,answered:0,result:null};render();scrollTo(0,0);}return;}if(a==='adv-quiz-close'){quiz=null;render();return;}if(a==='adv-quiz-next'&&quiz){const q=advValidRecord(quiz.ids[quiz.index],'question');if(quiz.result||!q||!advCanQuiz(q)){quiz.index++;quiz.result=null;render();}return;}if(a==='adv-quiz-answer'&&quiz&&!quiz.result){const q=advValidRecord(quiz.ids[quiz.index],'question'),chosen=b.dataset.key;if(!q||!advCanQuiz(q)||!advQuestionOptions(q).some(o=>o.key===chosen))return;const ok=chosen===q.data.correct;quiz.result={id:q.id,chosen,correct:q.data.correct,ok};quiz.answered++;if(ok)quiz.correct++;put(crypto.randomUUID(),'attempt',{date:today(),question:q.id,sub:q.data.sub,topic:q.data.topic,chosen,correct:q.data.correct,ok});return;}if(a==='adv-calendar-mode'){calendarMode=k;render();return;}if(a==='adv-calendar-today'){day=today();month=day.slice(0,7);render();return;}if(a==='adv-calendar-prev'||a==='adv-calendar-next'){day=addDays(day||today(),(a==='adv-calendar-prev'?-1:1)*(calendarMode==='week'?7:1));month=day.slice(0,7);render();return;}if(a==='adv-calendar-day'||a==='adv-calendar-add'){day=b.dataset.d;month=day.slice(0,7);render();if(a==='adv-calendar-add')$('#newevent')?.scrollIntoView({block:'center',behavior:'smooth'});return;}if(a==='adv-stats-period'){statsPeriod=k;render();return;}});
 app.addEventListener('change',e=>{const el=e.target;if(el.dataset?.advSubject!==undefined){const t=el.form?.querySelector('[data-adv-topic]');if(t)t.innerHTML=opts(topicsOf(el.value),'',t.required?'Seleccionar tema':'Asignatura completa');return;}if(el.id==='adv-task-cat'){taskCat=el.value;render();}if(el.id==='adv-task-search'){taskSearch=el.value;render();}if(el.id==='adv-q-sub'){questionFilter.sub=el.value;questionFilter.topic='';render();}if(el.id==='adv-q-topic'){questionFilter.topic=el.value;render();}if(el.id==='adv-q-mode'){questionFilter.mode=el.value;render();}if(el.id==='adv-q-search'){questionFilter.search=el.value;render();}});
@@ -684,7 +705,7 @@ function render() {
   <section class="steps-panel"><h2>Pasos</h2><progress max="${cfg.steps}" value="${steps || 0}"></progress><p>${steps === '' ? 'Sin registrar' : steps + ' pasos'} (objetivo ${cfg.steps})</p>
     <input id="steps" type="number" min="0" inputmode="numeric" aria-label="Pasos de hoy" placeholder="Pasos de hoy" value="${steps}"></section>${homeHabits(d)}`;
   const settings = `
-  <section class="wide"><h2>Personaliza My Life</h2><form id="cfg" class="settings-form">
+  <section class="wide"><h2>Personaliza ${esc(cfg.app)}</h2><form id="cfg" class="settings-form">
     <div class="settings-group"><h3>Tu perfil</h3><div class="row"><label class="grow">Tu nombre<input name="name" value="${esc(cfg.name)}" required></label><label class="grow">Nombre de la app<input name="app" value="${esc(cfg.app)}" required></label></div><label class="row"><input type="checkbox" name="dark" style="width:auto" ${cfg.dark?'checked':''}> Modo oscuro</label></div>
     <div class="settings-group"><h3>Tus objetivos y medidas</h3><div class="row"><label class="grow">Objetivo diario de agua (ml)<input name="water" type="number" min="250" max="20000" value="${cfg.water}" required></label><label class="grow">Objetivo diario de pasos<input name="steps" type="number" min="1" max="200000" value="${cfg.steps}" required></label></div><div class="water-settings"><label>Vaso normal (ml)<input name="waterNormal" type="number" min="1" max="3000" step="1" value="${cfg.waterNormal}" required></label><label>Vaso grande (ml)<input name="waterLarge" type="number" min="1" max="3000" step="1" value="${cfg.waterLarge}" required></label><label>Owala (ml)<input name="waterBottle" type="number" min="1" max="3000" step="1" value="${cfg.waterBottle}" required></label></div><small>Configura la capacidad de tus tres recipientes. Los cambios se aplican a las próximas tomas de agua.</small></div>
     <div class="row"><button class="main">Guardar cambios</button></div></form></section>
@@ -755,7 +776,8 @@ app.addEventListener('submit', async e => {
 });
 
 function login() {
-  app.innerHTML = `<form id="login" class="login"><h1>My Life</h1><input name="email" type="email" required placeholder="Correo" aria-label="Correo"><input name="password" type="password" required placeholder="Contraseña" aria-label="Contraseña"><button class="main">Entrar</button><button type="button" id="reset">He olvidado mi contraseña</button><small id="msg" role="status"></small></form>`;
+  document.title=BRAND_NAME;
+  app.innerHTML = `<form id="login" class="login planner-login"><img class="login-logo" src="planner-icon-192.png" alt=""><h1>${esc(BRAND_NAME)}</h1><input name="email" type="email" required placeholder="Correo" aria-label="Correo"><input name="password" type="password" required placeholder="Contraseña" aria-label="Contraseña"><button class="main">Entrar</button><button type="button" id="reset">He olvidado mi contraseña</button><small id="msg" role="status"></small></form>`;
   $('#reset').onclick = async () => {
     const email = $('[name=email]').value;
     if (!email) return $('#msg').textContent = 'Escribe antes tu correo.';
