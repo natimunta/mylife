@@ -177,7 +177,8 @@ function done(h, d) {
   if (get(`check:${h.id}:${d}`).ok) return true;
   if (h.id === 'habit:agua') return all('water').filter(w => w.data.date === d).reduce((a, w) => a + w.data.ml, 0) >= cfg.water;
   if (h.id === 'habit:pasos') return (get('steps:' + d).n || 0) >= cfg.steps;
-  if (h.id === 'habit:estudio') return all('log').some(l => l.data.date === d);
+  if (h.id === 'habit:estudio') return all('log').some(l => l.data.date === d) || all('clinical').some(l => l.data.date === d);
+  if (h.id === 'habit:leer') return all('reading').some(l => l.data.date === d && ((+l.data.pages || 0) > 0 || (+l.data.min || 0) > 0));
   if (h.id === 'habit:deporte') return [...all('run'), ...all('gym')].some(x => x.data.date === d);
   if (h.id === 'habit:versiculo' || h.id === 'habit:acto') return all('diary').some(x => x.data.date === d && x.data.type === (h.id === 'habit:acto' ? 'acto' : 'biblia'));
   return false;
@@ -199,7 +200,7 @@ function habitView() {
       ${week.map(d => `<td><button class="${done(h, d) ? 'main' : ''}" aria-pressed="${done(h, d)}" aria-label="${es(d)}" data-a="check" data-id="${h.id}" data-d="${d}" ${d > today() ? 'disabled' : ''}>${done(h, d) ? '✓' : ''}</button></td>`).join('')}
       <td>${w ? (n ? 'Hecha' : 'Pendiente') : n + '/7'}</td><td><button data-a="delhabit" data-id="${h.id}" aria-label="Eliminar hábito">✕</button></td></tr>`; }).join('')}</tbody></table></div>
     <form id="newhabit" class="row"><input class="grow" name="name" required placeholder="Nuevo hábito" aria-label="Nuevo hábito"><label><input type="checkbox" name="weekly" style="width:auto"> Semanal</label><button class="main">Añadir</button></form>
-    <small>Agua, pasos y estudio se marcan solos con lo que registras.</small></section>`;
+    <small>Agua, pasos, estudio, deporte, lectura, Biblia y buenos actos se actualizan con sus registros vinculados.</small></section>`;
 }
 
 const entries = d => [
@@ -302,6 +303,7 @@ function goalView() {
     <form id="newgoal" class="row"><input class="grow" name="name" required placeholder="Nuevo objetivo" aria-label="Nuevo objetivo"><input class="grow" type="date" name="date" aria-label="Fecha límite (opcional)"><button class="main">Añadir</button></form></section>` +
     list.map(g => { const st = g.data.steps, n = st.filter(x => x.ok).length; return `<section><h2>${esc(g.data.name)}</h2>
       <progress max="${st.length || 1}" value="${n}"></progress><small>${st.length ? `${n} de ${st.length} pasos` : 'Añade pasos para ver el avance'}${g.data.date ? `. Fecha límite: ${es(g.data.date)}` : ''}</small>
+      ${personalGoalInfo(g)}
       <ul>${st.map((x, i) => `<li class="${x.ok ? 'done' : ''}"><button data-a="gtick" data-id="${g.id}" data-i="${i}" aria-pressed="${x.ok}" aria-label="Completar o deshacer">${x.ok ? '✓' : '○'}</button><span>${esc(x.t)}</span><button data-a="gdelstep" data-id="${g.id}" data-i="${i}" aria-label="Eliminar paso">✕</button></li>`).join('')}</ul>
       <form data-goal="${g.id}" class="row"><input class="grow" name="t" required placeholder="Nuevo paso para lograrlo" aria-label="Nuevo paso"><button>Añadir</button></form>
       <textarea data-note="${g.id}" rows="2" placeholder="Por qué me importa y cómo voy" aria-label="Motivación y notas">${esc(g.data.note)}</textarea>
@@ -334,8 +336,7 @@ const DIARY = {
 function diaryView() {
   const fields = DIARY[dtab][1];
   const list = byDate('diary').filter(x => x.data.type === dtab && JSON.stringify(x.data.f).toLowerCase().includes(dsearch.toLowerCase()));
-  return `<section class="wide"><div class="row">${Object.entries(DIARY).map(([k, v]) => `<button class="${k === dtab ? 'main' : ''}" data-a="dtab" data-k="${k}">${v[0]}</button>`).join('')}</div></section>
-    <section class="wide"><h2>Escribir</h2><small>Rellena solo lo que quieras.</small><form id="newdiary">
+  return `<section class="wide"><h2>Escribir · ${esc(DIARY[dtab][0])}</h2><small>Rellena solo lo que quieras.</small><form id="newdiary">
       <input type="date" name="date" value="${today()}" max="${today()}" required aria-label="Fecha">
       ${fields.map((l, i) => `<textarea name="f${i}" rows="${i && dtab !== 'acto' ? 2 : 1}" placeholder="${l}" aria-label="${l}" ${dtab === 'acto' && !i ? 'required' : ''}></textarea>`).join('')}
       <div class="row"><button class="main">Guardar</button></div></form></section>
@@ -357,6 +358,154 @@ app.addEventListener('submit', e => {
   if (e.target.id !== 'newdiary') return;
   const v = Object.fromEntries(new FormData(e.target)), f = DIARY[dtab][1].map((l, i) => v['f' + i].trim());
   if (f.some(Boolean)) put(crypto.randomUUID(), 'diary', {type: dtab, date: v.date, f});
+});
+
+// Vida personal: registros independientes que reutilizan records y put().
+const PERSONAL_TABS = [['personal','Diario'],['biblia','Biblia'],['acto','Buenos actos'],['lecturas','Lecturas'],['clinica','Prácticas clínicas'],['conduccion','Conducción']];
+let personalTab = 'personal', personalEdit = {}, bookFilter = 'todos', practiceFilter = '', driveFilter = '';
+const BOOK_STATES = ['Quiero leer','Leyendo','Pausado','Terminado','Abandonado'];
+const SPECIALTIES = ['Periodoncia','Prótesis','Endodoncia','Odontología restauradora','Ortodoncia','Odontopediatría','Cirugía oral','Patología médica bucal','Otra'];
+const COMPETENCE = ['Observado','Realizado con ayuda','Realizado con supervisión','Realizado con mayor autonomía','Necesito seguir practicando'];
+const DRIVE_TYPES = ['Ciudad','Carretera','Autovía / autopista','Mixto','Otro'];
+const DRIVE_SKILLS = ['Aparcamiento','Rotondas','Incorporaciones','Cambio de carril','Conducción por ciudad','Carretera','Autovía / autopista','Trayecto nuevo','Conducción nocturna','Maniobras'];
+const currentYear = () => today().slice(0, 4);
+const inYear = x => typeof x === 'string' && x.startsWith(currentYear() + '-');
+const inMonth = x => typeof x === 'string' && x.startsWith(today().slice(0, 7) + '-');
+const sum = (rs, key) => rs.reduce((acc,r) => acc + (Number(r.data[key]) || 0), 0);
+const decimalES = n => new Intl.NumberFormat('es-ES', {maximumFractionDigits:2}).format(n);
+const pText = (f, name, label, required = false) => `<label>${label}<input name="${name}" value="${esc(f[name])}" ${required ? 'required' : ''} maxlength="250"></label>`;
+const pArea = (f, name, label, rows = 2) => `<label>${label}<textarea name="${name}" rows="${rows}" maxlength="10000">${esc(f[name])}</textarea></label>`;
+const pNum = (f, name, label, min = 0, max = 100000, step = 1, required = false) => `<label>${label}<input type="number" name="${name}" min="${min}" max="${max}" step="${step}" value="${esc(f[name])}" ${required ? 'required' : ''}></label>`;
+const pDate = (f, name, label, required = false, pastOnly = true) => `<label>${label}<input type="date" name="${name}" value="${esc(f[name])}" ${pastOnly ? `max="${today()}"` : ''} ${required ? 'required' : ''}></label>`;
+const pSelect = (f, name, label, options, required = false, placeholder = 'Sin especificar') => `<label>${label}<select name="${name}" ${required ? 'required' : ''}>${placeholder ? `<option value="">${esc(placeholder)}</option>` : ''}${options.map(x => `<option value="${esc(x)}" ${f[name] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
+const pLine = (label, value) => (value === '' || value === undefined || value === null) ? '' : `<div><b>${label}:</b> ${esc(value)}</div>`;
+const pEditing = kind => {const r = items[personalEdit[kind]]; return r && !r.deleted && r.kind === kind ? r : null;};
+const pFormEnd = (kind, edit) => `<div class="row"><button class="main" type="submit">${edit ? 'Guardar cambios' : 'Guardar'}</button>${edit ? `<button type="button" data-a="p-cancel" data-kind="${kind}">Cancelar edición</button>` : ''}</div>`;
+const pButtons = r => `<button type="button" data-a="p-edit" data-id="${esc(r.id)}">Editar</button><button type="button" data-a="p-delete" data-id="${esc(r.id)}" aria-label="Eliminar registro">✕</button>`;
+const pEmpty = text => `<p><small>${esc(text)}</small></p>`;
+const pDateOK = date => /^\d{4}-\d{2}-\d{2}$/.test(date || '') && Number.isFinite(Date.parse(date)) && new Date(Date.parse(date)).toISOString().slice(0,10) === date && date <= today();
+const pFinite = (value,min,max,integer=false) => value !== '' && Number.isFinite(Number(value)) && Number(value) >= min && Number(value) <= max && (!integer || Number.isInteger(Number(value)));
+const pOptional = (value,min,max,integer=false) => value === '' || pFinite(value,min,max,integer);
+const pConf = f => pSelect({...f, confidence: String(f.confidence ?? '')}, 'confidence','Confianza (1 a 5)', ['1','2','3','4','5']);
+const pSave = (kind, data) => {const id = pEditing(kind)?.id || crypto.randomUUID(); delete personalEdit[kind]; put(id, kind, data);};
+const orderedBooks = () => all('book').sort((a,b) => a.data.title.localeCompare(b.data.title,'es'));
+const readsFor = book => all('reading').filter(x => x.data.book === book);
+const readProgress = (book, exclude = null) => (+book.data.base || 0) + sum(readsFor(book.id).filter(r => r.id !== exclude),'pages');
+const activeReading = rs => rs.filter(x => (+x.data.pages || 0) > 0 || (+x.data.min || 0) > 0);
+const timeText = min => `${Math.floor(min / 60)} h ${min % 60} min`;
+const bookName = r => get(r.data.book).title || r.data.bookTitle || 'Libro';
+const readingGoal = (label, actual, target) => `<p>${esc(label)}: <b>${decimalES(actual)}</b>${target > 0 ? ` / ${decimalES(target)}<br><progress max="${target}" value="${Math.min(actual,target)}" aria-label="${esc(label)}"></progress>` : ''}</p>`;
+function readingsView() {
+  const books = orderedBooks(), reads = byDate('reading'), thisMonth = reads.filter(r => inMonth(r.data.date)), thisYear = reads.filter(r => inYear(r.data.date));
+  const finished = books.filter(b => b.data.status === 'Terminado' && inYear(b.data.finish));
+  const targets = get('reading-config',{books:0, pages:0, minutes:0});
+  const be = pEditing('book'), re = pEditing('reading');
+  const b = be?.data || {status:'Quiero leer', base:0}, r = re?.data || {date:today(), book:books.find(x=>x.data.status==='Leyendo')?.id || ''};
+  const statuses = ['todos',...BOOK_STATES];
+  return `<section class="wide"><h2>Mis lecturas</h2><p><b>${finished.length}</b> libros terminados este año · <b>${decimalES(sum(thisMonth,'pages'))}</b> páginas este mes · <b>${timeText(sum(thisMonth,'min'))}</b> de lectura este mes</p>
+      <p>${activeReading(thisYear).length ? `${new Set(activeReading(thisYear).map(x=>x.data.date)).size} días con lectura registrada en ${currentYear()}.` : 'Todavía no hay sesiones de lectura este año.'}</p></section>
+    <section><h2>Objetivos de lectura de ${currentYear()}</h2>${readingGoal('Libros terminados',finished.length,+targets.books||0)}${readingGoal('Páginas leídas',sum(thisYear,'pages'),+targets.pages||0)}${readingGoal('Minutos de lectura',sum(thisYear,'min'),+targets.minutes||0)}
+      <form id="personal-reading-goals">${pNum(targets,'books','Libros al año',0,1000)}${pNum(targets,'pages','Páginas al año',0,1000000)}${pNum(targets,'minutes','Minutos al año',0,525600)}<small>Deja 0 si no quieres fijar ese objetivo.</small><div class="row"><button class="main">Guardar objetivos</button></div></form></section>
+    <section id="personal-reading-form"><h2>${re ? 'Editar sesión de lectura' : 'Registrar lectura'}</h2>${books.length ? `<form id="personal-reading">
+      <label>Libro<select name="book" required><option value="">Elige un libro</option>${books.map(x=>`<option value="${esc(x.id)}" ${r.book===x.id?'selected':''}>${esc(x.data.title)}</option>`).join('')}</select></label>
+      ${pDate(r,'date','Fecha',true)}${pNum(r,'pages','Páginas leídas en esta sesión',0,10000)}${pNum(r,'min','Minutos de lectura',0,1440)}${pArea(r,'note','Notas de la lectura')}${pFormEnd('reading',re)}</form><small>Con introducir páginas o minutos puedes registrar la sesión. Se marcará automáticamente el hábito Leer.</small>`:pEmpty('Añade primero un libro a tu biblioteca.')}</section>
+    <section class="wide" id="personal-book-form"><h2>${be ? 'Editar libro' : 'Añadir libro'}</h2><form id="personal-book">
+      <div class="row"><div class="grow">${pText(b,'title','Título',true)}</div><div class="grow">${pText(b,'author','Autor')}</div></div><div class="row"><div class="grow">${pText(b,'genre','Género')}</div><div class="grow">${pSelect(b,'status','Estado',BOOK_STATES,true,'')}</div></div>
+      <div class="row"><div class="grow">${pNum(b,'total','Páginas totales (opcional)',1,100000)}</div><div class="grow">${pNum(b,'base','Páginas leídas antes de registrar sesiones',0,100000)}</div></div><small>El progreso suma esas páginas iniciales y todas las sesiones registradas. No anotes otra vez páginas que ya has registrado.</small>
+      <div class="row"><div class="grow">${pDate(b,'start','Fecha de inicio')}</div><div class="grow">${pDate(b,'finish','Fecha de finalización')}</div><div class="grow">${pNum(b,'rating','Valoración (1–5)',1,5,0.5)}</div></div>
+      <details><summary>Notas y frases favoritas</summary>${pArea(b,'notes','Notas y opinión')}${pArea(b,'quotes','Frases favoritas o referencias')}${pArea(b,'lessons','Enseñanzas')}</details>${pFormEnd('book',be)}</form></section>
+    <section class="wide"><h2>Mi biblioteca</h2><label>Mostrar <select id="personal-book-filter">${statuses.map(x=>`<option value="${esc(x)}" ${bookFilter===x?'selected':''}>${x==='todos'?'Todos':esc(x)}</option>`).join('')}</select></label>
+      ${books.filter(x=>bookFilter==='todos'||x.data.status===bookFilter).map(x=>{const v=x.data, p=readProgress(x); return `<article style="border-bottom:1px solid currentColor;padding:12px 0"><h3>${esc(v.title)}</h3><p>${esc(v.author)}${v.genre?' · '+esc(v.genre):''} · ${esc(v.status)}${v.rating?' · '+decimalES(+v.rating)+'/5':''}</p><p><b>${decimalES(p)}</b>${v.total?' de '+decimalES(+v.total):''} páginas${v.total?' · '+Math.round(p/+v.total*100)+'%':''}</p>${v.total?`<progress max="${+v.total}" value="${Math.min(p,+v.total)}" aria-label="Progreso del libro"></progress><small>${Math.max(0,+v.total-p)} páginas restantes</small>`:''}${pLine('Inicio',v.start?es(v.start):'')}${pLine('Finalizado',v.finish?es(v.finish):'')}
+      ${v.notes||v.quotes||v.lessons?`<details><summary>Ver notas</summary>${pLine('Notas',v.notes)}${pLine('Frases',v.quotes)}${pLine('Enseñanzas',v.lessons)}</details>`:''}<div class="row">${pButtons(x)}${v.status!=='Terminado'?`<button data-a="p-finish-book" data-id="${esc(x.id)}">Marcar terminado</button>`:''}</div></article>`;}).join('') || pEmpty('No hay libros en esta vista.')}</section>
+    <section class="wide"><h2>Historial de lectura</h2>${reads.length?`<ul>${reads.map(x=>`<li><span><b>${esc(bookName(x))}</b><br><small>${es(x.data.date)} · ${decimalES(+x.data.pages||0)} páginas · ${decimalES(+x.data.min||0)} min</small>${x.data.note?`<br>${esc(x.data.note)}`:''}</span>${pButtons(x)}</li>`).join('')}</ul>`:pEmpty('Aún no has registrado sesiones.')}</section>`;
+}
+function clinicView() {
+  const list = byDate('clinical'), year = list.filter(x=>inYear(x.data.date)), edit = pEditing('clinical'), f = edit?.data || {date:today()};
+  const groups = new Map();
+  list.forEach(x=>{const a=x.data, k=`${a.specialty.toLocaleLowerCase('es')} | ${a.procedure.trim().toLocaleLowerCase('es')}`;if(!groups.has(k))groups.set(k,{latest:x,count:0}); groups.get(k).count++;});
+  const labels = [['activities','Actividades realizadas'],['techniques','Técnicas practicadas'],['materials','Materiales utilizados'],['learned','Qué he aprendido'],['difficulty','Qué me ha resultado difícil'],['errors','Errores que quiero evitar'],['doubt','Dudas pendientes'],['review','Qué necesito repasar'],['improve','Qué quiero mejorar'],['note','Observaciones']];
+  const offered = [...new Set([...SPECIALTIES,...list.map(x=>x.data.specialty), f.specialty].filter(Boolean))];
+  return `<section class="wide"><h2>Mis prácticas clínicas</h2><p><b>${year.length}</b> registros este año · <b>${new Set(year.map(x=>x.data.date)).size}</b> días de prácticas · <b>${groups.size}</b> competencias registradas en total.</p><small>Diario de aprendizaje, no historia clínica. No anotes nombres, iniciales, fotografías, citas, números de historia ni información que identifique a pacientes. Registra solo técnicas y aprendizajes generales.</small></section>
+  <section class="wide" id="personal-clinical-form"><h2>${edit?'Editar práctica':'Registrar práctica'}</h2><form id="personal-clinical">${pDate(f,'date','Fecha',true)}
+    <label>Asignatura<select name="sub">${opts(all('subject'),f.sub,'Sin asignatura')}</select></label><div class="row"><div class="grow">${pSelect(f,'specialty','Especialidad',offered,true,'Elige una especialidad')}</div><div class="grow">${pText(f,'procedure','Procedimiento o competencia (sin datos de pacientes)',true)}</div></div>
+    ${pText(f,'otherSpecialty','Si has elegido Otra, escribe la especialidad (opcional)')}${pSelect(f,'autonomy','Nivel de autonomía',COMPETENCE)}${pConf(f)}
+    ${pArea(f,'learned','Qué he aprendido',3)}${pArea(f,'difficulty','Qué me ha resultado difícil')}${pArea(f,'doubt','Dudas pendientes')}
+    <details><summary>Completar más información</summary>${labels.filter(([k])=>!['learned','difficulty','doubt'].includes(k)).map(([k,l])=>pArea(f,k,l)).join('')}</details>${pFormEnd('clinical',edit)}</form></section>
+  <section class="wide"><h2>Competencias clínicas</h2>${groups.size?`<div class="tabla"><table><thead><tr><th>Especialidad / procedimiento</th><th>Registros</th><th>Última valoración</th></tr></thead><tbody>${[...groups.values()].map(g=>`<tr><th>${esc(g.latest.data.specialty)}<br><small>${esc(g.latest.data.procedure)}</small></th><td>${g.count}</td><td>${esc(g.latest.data.autonomy||'Sin valorar')}<br><small>${es(g.latest.data.date)}</small></td></tr>`).join('')}</tbody></table></div>`:pEmpty('Aquí verás las técnicas que vas practicando y tu última valoración de cada una.')}</section>
+  <section class="wide"><h2>Historial de prácticas</h2><label>Filtrar por especialidad<select id="personal-practice-filter"><option value="">Todas</option>${offered.map(k=>`<option ${practiceFilter===k?'selected':''}>${esc(k)}</option>`).join('')}</select></label>
+    ${list.filter(x=>!practiceFilter||x.data.specialty===practiceFilter).map(x=>{const v=x.data, linked=items['clinical-doubt:'+x.id];return `<article style="border-bottom:1px solid currentColor;padding:12px 0"><h3>${esc(v.procedure)}</h3><p>${es(v.date)} · ${esc(v.specialty)}${v.sub?' · '+esc(subName(v.sub)):''}</p>${pLine('Autonomía',v.autonomy)}${pLine('Confianza',v.confidence?`${v.confidence}/5`:'')}${labels.map(([k,l])=>pLine(l,v[k])).join('')}<div class="row">${pButtons(x)}${v.doubt?linked&&!linked.deleted?'<small>Duda añadida a tareas.</small>':`<button data-a="p-clinic-task" data-id="${esc(x.id)}">Añadir duda a tareas</button>`:''}</div></article>`;}).join('')||pEmpty('No hay prácticas en esta vista.')}</section>`;
+}
+function drivingView() {
+  const list=byDate('driving'), year=list.filter(x=>inYear(x.data.date)), month=list.filter(x=>inMonth(x.data.date));
+  const rated=year.filter(x=>+x.data.confidence>=1), latest=rated[0], e=pEditing('driving'), f=e?.data||{date:today(), skills:[]};
+  const ratedSkills=DRIVE_SKILLS.map(k=>[k,year.filter(x=>x.data.skills?.includes(k)).length]).filter(x=>x[1]);
+  return `<section class="wide"><h2>Conducir con soltura y seguridad</h2><p><b>${new Set(year.map(x=>x.data.date)).size}</b> días conduciendo este año · <b>${timeText(sum(year,'min'))}</b> · <b>${decimalES(sum(year,'km'))} km</b> registrados.</p><p>Este mes: ${month.length} trayectos · ${timeText(sum(month,'min'))}. Última confianza registrada este año: ${latest?`${latest.data.confidence}/5 (${es(latest.data.date)})`:'sin valorar'}.</p><small>Registra cada trayecto únicamente después de aparcar, nunca mientras conduces.</small></section>
+    <section id="personal-driving-form"><h2>${e?'Editar trayecto':'Registrar trayecto'}</h2><form id="personal-driving">${pDate(f,'date','Fecha',true)}${pNum(f,'min','Duración (minutos)',1,1440,1,true)}${pNum(f,'km','Distancia aproximada (km)',0,2000,0.1)}${pSelect(f,'route','Tipo de trayecto',DRIVE_TYPES,true,'Elige el tipo')}${pSelect(f,'company','¿Iba sola o acompañada?',['Sola','Acompañada'])}${pConf(f)}<details ${e?'open':''}><summary>Situaciones practicadas</summary>${DRIVE_SKILLS.map(k=>`<label class="row"><input type="checkbox" name="skill" style="width:auto" value="${esc(k)}" ${f.skills?.includes(k)?'checked':''}> ${esc(k)}</label>`).join('')}</details>${pArea(f,'difficulty','Dificultades')}${pArea(f,'learned','Qué he aprendido')}${pArea(f,'improve','Qué quiero mejorar')}${pFormEnd('driving',e)}</form></section>
+    <section><h2>Situaciones practicadas este año</h2>${ratedSkills.length?`<ul>${ratedSkills.map(([k,n])=>`<li><span>${esc(k)}</span><b>${n}</b></li>`).join('')}</ul>`:pEmpty('Las situaciones aparecerán cuando registres trayectos.')}
+      <h2>Evolución de confianza</h2>${rated.length?`<ul>${rated.slice(0,12).map(x=>`<li><span>${es(x.data.date)}<br><progress max="5" value="${+x.data.confidence}" aria-label="Confianza ${x.data.confidence} de 5"></progress></span><b>${x.data.confidence}/5</b></li>`).join('')}</ul>`:pEmpty('Valora tu confianza tras un trayecto para ver la evolución.')}</section>
+    <section class="wide"><h2>Historial de conducción</h2><label>Tipo de trayecto<select id="personal-drive-filter"><option value="">Todos</option>${DRIVE_TYPES.map(k=>`<option ${driveFilter===k?'selected':''}>${esc(k)}</option>`).join('')}</select></label>
+      ${list.filter(x=>!driveFilter||x.data.route===driveFilter).map(x=>{const v=x.data;return `<article style="border-bottom:1px solid currentColor;padding:12px 0"><h3>${es(v.date)} · ${esc(v.route)}</h3><p>${+v.min} min${v.km!==''&&v.km!==undefined?` · ${decimalES(+v.km)} km`:''}${v.company?' · '+esc(v.company):''}</p>${pLine('Confianza',v.confidence?`${v.confidence}/5`:'')}${pLine('Práctica',(v.skills||[]).join(', '))}${pLine('Dificultades',v.difficulty)}${pLine('Aprendizaje',v.learned)}${pLine('Para mejorar',v.improve)}<div class="row">${pButtons(x)}</div></article>`;}).join('')||pEmpty('No hay trayectos en esta vista.')}</section>`;
+}
+function personalView() {
+  const content = personalTab==='lecturas'?readingsView():personalTab==='clinica'?clinicView():personalTab==='conduccion'?drivingView():diaryView();
+  return `<section class="wide"><h2>Vida personal</h2><div class="row">${PERSONAL_TABS.map(([k,n])=>`<button class="${personalTab===k?'main':''}" data-a="p-tab" data-k="${k}" aria-pressed="${personalTab===k}">${n}</button>`).join('')}</div></section>`+content;
+}
+function showPersonal(k) {
+  if(!PERSONAL_TABS.some(x=>x[0]===k))return;
+  if(personalTab!==k && Object.keys(personalEdit).length && !confirm('¿Salir de la edición sin guardar cambios?'))return;
+  if(personalTab!==k)personalEdit={};
+  personalTab=k; view='diario'; if(DIARY[k]){dtab=k;dsearch='';} render();scrollTo(0,0);
+}
+function personalGoalInfo(g) {
+  if(g.id==='goal:0')return `<p><small>${new Set(all('driving').filter(x=>inYear(x.data.date)).map(x=>x.data.date)).size} días conduciendo este año (registro real).</small></p><button data-a="p-open" data-k="conduccion">Ver registro de conducción</button>`;
+  if(g.id==='goal:3')return `<p><small>${all('clinical').filter(x=>inYear(x.data.date)).length} prácticas registradas este año (registro real).</small></p><button data-a="p-open" data-k="clinica">Ver prácticas clínicas</button>`;
+  if(g.id==='goal:4')return `<p><small>${all('book').filter(x=>x.data.status==='Terminado'&&inYear(x.data.finish)).length} libros terminados este año (registro real).</small></p><button data-a="p-open" data-k="lecturas">Ver lecturas</button>`;
+  return '';
+}
+app.addEventListener('click',e=>{
+  const b=e.target.closest('[data-a]'); if(!b)return;
+  const a=b.dataset.a,r=items[b.dataset.id];
+  if(a==='p-tab'||a==='p-open'){showPersonal(b.dataset.k);return;}
+  if(a==='p-cancel'){delete personalEdit[b.dataset.kind];render();return;}
+  if(a==='p-edit'&&r&&!r.deleted){personalEdit[r.kind]=r.id;render();$(`#personal-${r.kind}-form`)?.scrollIntoView({block:'start',behavior:'smooth'});return;}
+  if(a==='p-delete'&&r&&!r.deleted){
+    if(r.kind==='book'&&readsFor(r.id).length)return alert('Este libro tiene sesiones de lectura. Puedes cambiar su estado a Abandonado o eliminar primero sus sesiones si realmente no quieres conservarlas.');
+    if(confirm('¿Eliminar este registro?')){delete personalEdit[r.kind];put(r.id,r.kind,r.data,true);}return;
+  }
+  if(a==='p-finish-book'&&r?.kind==='book'&&!r.deleted){if(confirm('¿Marcar el libro como terminado hoy? Puedes cambiar la fecha desde Editar.'))put(r.id,'book',{...r.data,status:'Terminado',finish:today()});return;}
+  if(a==='p-clinic-task'&&r?.kind==='clinical'&&!r.deleted&&r.data.doubt){const id='clinical-doubt:'+r.id;if(!items[id]||items[id].deleted){put(id,'task',{title:`Resolver duda de ${r.data.procedure}: ${r.data.doubt}`,date:'',sub:r.data.sub,sourceClinical:r.id,done:false});}return;}
+});
+app.addEventListener('change',e=>{const el=e.target;if(el.id==='personal-book-filter'){bookFilter=el.value;render();}if(el.id==='personal-practice-filter'){practiceFilter=el.value;render();}if(el.id==='personal-drive-filter'){driveFilter=el.value;render();}});
+app.addEventListener('submit',e=>{
+  const form=e.target;if(!form.id?.startsWith('personal-'))return;e.preventDefault();
+  const fd=new FormData(form),f=Object.fromEntries(fd);Object.keys(f).forEach(k=>{if(typeof f[k]==='string')f[k]=f[k].trim();});
+  if(form.id==='personal-reading-goals'){
+    if(!pOptional(f.books,0,1000,true)||!pOptional(f.pages,0,1000000,true)||!pOptional(f.minutes,0,525600,true))return alert('Revisa los objetivos numéricos.');
+    put('reading-config','reading-config',{books:+f.books||0,pages:+f.pages||0,minutes:+f.minutes||0});return;
+  }
+  if(form.id==='personal-book'){
+    if(!f.title||!BOOK_STATES.includes(f.status)||!pOptional(f.total,1,100000,true)||!pOptional(f.base,0,100000,true)||!pOptional(f.rating,1,5))return alert('Revisa el título, estado, páginas y valoración.');
+    if((f.start&&!pDateOK(f.start))||(f.finish&&!pDateOK(f.finish))||(f.start&&f.finish&&f.finish<f.start))return alert('Comprueba las fechas del libro.');
+    const edit=pEditing('book'), progress=(+f.base||0)+(edit?sum(readsFor(edit.id),'pages'):0);
+    if(f.total&&progress>+f.total)return alert('Las páginas ya leídas superan el número total del libro. Revisa las páginas iniciales o las sesiones.');
+    if(f.status==='Terminado'){f.finish||=today();}else f.finish='';
+    pSave('book',{...f,total:f.total?+f.total:'',base:+f.base||0,rating:f.rating?+f.rating:''});return;
+  }
+  if(form.id==='personal-reading'){
+    const book=items[f.book],page=+f.pages||0,min=+f.min||0,edit=pEditing('reading');
+    if(!book||book.deleted||book.kind!=='book'||!pDateOK(f.date)||!pOptional(f.pages,0,10000,true)||!pOptional(f.min,0,1440,true)||(!page&&!min))return alert('Elige un libro y una fecha válida, e introduce páginas o minutos de lectura.');
+    if(book.data.total&&readProgress(book,edit?.id)+page>+book.data.total)return alert('La sesión superaría las páginas totales. Revisa las páginas o edita el total del libro. Si estás releyendo, puedes registrar los minutos sin sumar páginas.');
+    pSave('reading',{...f,bookTitle:book.data.title,pages:page,min});return;
+  }
+  if(form.id==='personal-clinical'){
+    if(!pDateOK(f.date)||!f.specialty||!f.procedure||!(f.autonomy===''||COMPETENCE.includes(f.autonomy))||!pOptional(f.confidence,1,5,true))return alert('Añade una fecha, especialidad y procedimiento válidos.');
+    if(f.specialty==='Otra'&&f.otherSpecialty)f.specialty=f.otherSpecialty;delete f.otherSpecialty;
+    pSave('clinical',{...f,confidence:f.confidence?+f.confidence:''});return;
+  }
+  if(form.id==='personal-driving'){
+    if(!pDateOK(f.date)||!DRIVE_TYPES.includes(f.route)||!pFinite(f.min,1,1440,true)||!pOptional(f.km,0,2000)||!pOptional(f.confidence,1,5,true))return alert('Comprueba la fecha, duración y distancia.');
+    pSave('driving',{...f,min:+f.min,km:f.km===''?'':+f.km,confidence:f.confidence?+f.confidence:'',skills:fd.getAll('skill').filter(k=>DRIVE_SKILLS.includes(k))});
+  }
 });
 
 function render() {
@@ -393,9 +542,9 @@ function render() {
     <label class="row"><input type="checkbox" name="dark" style="width:auto" ${cfg.dark ? 'checked' : ''}> Modo oscuro</label>
     <div class="row"><button class="main">Guardar cambios</button><button type="button" data-a="export">Exportar copia (JSON)</button><button type="button" data-a="out">Cerrar sesión</button></div></form></section>`;
   const left = $('.tabla')?.scrollLeft || 0;
-  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : view === 'habitos' ? habitView() : view === 'calendario' ? calView() : view === 'deporte' ? sportView() : view === 'objetivos' ? goalView() : view === 'diario' ? diaryView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
+  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : view === 'habitos' ? habitView() : view === 'calendario' ? calView() : view === 'deporte' ? sportView() : view === 'objetivos' ? goalView() : view === 'diario' ? personalView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
   ${view !== 'pomodoro' && get('timer').phase ? `<button class="mini main" data-a="pomodoro" aria-label="Ver temporizador">⏱ <span class="clock2">${clock(remaining(get('timer')))}</span></button>` : ''}
-  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="habitos" class="${view === 'habitos' ? 'main' : ''}">Hábitos</button><button data-a="calendario" class="${view === 'calendario' ? 'main' : ''}">Calendario</button><button data-a="deporte" class="${view === 'deporte' ? 'main' : ''}">Deporte</button><button data-a="objetivos" class="${view === 'objetivos' ? 'main' : ''}">Objetivos</button><button data-a="diario" class="${view === 'diario' ? 'main' : ''}">Diario</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
+  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="habitos" class="${view === 'habitos' ? 'main' : ''}">Hábitos</button><button data-a="calendario" class="${view === 'calendario' ? 'main' : ''}">Calendario</button><button data-a="deporte" class="${view === 'deporte' ? 'main' : ''}">Deporte</button><button data-a="objetivos" class="${view === 'objetivos' ? 'main' : ''}">Objetivos</button><button data-a="diario" class="${view === 'diario' ? 'main' : ''}">Personal</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
   if ($('.tabla')) $('.tabla').scrollLeft = left;
 }
 
