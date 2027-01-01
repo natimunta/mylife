@@ -167,6 +167,71 @@ app.addEventListener('submit', e => {
   if (e.target.id === 'manual') addLog(crypto.randomUUID(), +f.min, false, psub, ptopic);
 });
 
+let month = '', day = '';
+const HABITS = [['agua','Beber 2 litros de agua'],['pasos','Caminar 10.000 pasos'],['estudio','Estudiar o algo de clase'],['ducha','Ducharme'],['cuarto','Habitación recogida'],['deporte','Hacer deporte'],['leer','Leer'],['versiculo','Leer un versículo'],['acto','Hacer un buen acto'],['colada','Hacer la colada (semanal)']];
+const addDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+const weekday = d => (new Date(d).getUTCDay() + 6) % 7;
+const es = d => d.split('-').reverse().join('/');
+function done(h, d) {
+  const cfg = get('settings', {water:2000, steps:10000});
+  if (get(`check:${h.id}:${d}`).ok) return true;
+  if (h.id === 'habit:agua') return all('water').filter(w => w.data.date === d).reduce((a, w) => a + w.data.ml, 0) >= cfg.water;
+  if (h.id === 'habit:pasos') return (get('steps:' + d).n || 0) >= cfg.steps;
+  if (h.id === 'habit:estudio') return all('log').some(l => l.data.date === d);
+  return false;
+}
+function streak(h) {
+  let d = done(h, today()) ? today() : addDays(today(), -1), n = 0;
+  while (n < 3650 && done(h, d)) { n++; d = addDays(d, -1); }
+  return n;
+}
+
+function habitView() {
+  const list = all('habit').sort((a, b) => a.data.order - b.data.order), mon = addDays(today(), -weekday(today()));
+  const week = Array.from({length:7}, (_, i) => addDays(mon, i));
+  return `<section class="wide"><h2>Mis hábitos esta semana</h2>${list.length ? '' : '<button class="main" data-a="hseed">Crear mis hábitos</button>'}
+    <div class="tabla"><table><thead><tr><th>Hábito</th>${['L','M','X','J','V','S','D'].map((l, i) => `<th>${l}<br>${+week[i].slice(8)}</th>`).join('')}<th>Semana</th><th></th></tr></thead><tbody>
+    ${list.map(h => { const n = week.filter(d => done(h, d)).length, w = h.data.weekly; return `<tr><th>${esc(h.data.name)}<br><small>${w ? 'una vez por semana' : 'racha: ' + streak(h)}</small></th>
+      ${week.map(d => `<td><button class="${done(h, d) ? 'main' : ''}" aria-pressed="${done(h, d)}" aria-label="${es(d)}" data-a="check" data-id="${h.id}" data-d="${d}" ${d > today() ? 'disabled' : ''}>${done(h, d) ? '✓' : ''}</button></td>`).join('')}
+      <td>${w ? (n ? 'Hecha' : 'Pendiente') : n + '/7'}</td><td><button data-a="delhabit" data-id="${h.id}" aria-label="Eliminar hábito">✕</button></td></tr>`; }).join('')}</tbody></table></div>
+    <form id="newhabit" class="row"><input class="grow" name="name" required placeholder="Nuevo hábito" aria-label="Nuevo hábito"><label><input type="checkbox" name="weekly" style="width:auto"> Semanal</label><button class="main">Añadir</button></form>
+    <small>Agua, pasos y estudio se marcan solos con lo que registras.</small></section>`;
+}
+
+const entries = d => [
+  ...all('event').filter(x => x.data.date === d).map(x => ({id: x.id, text: x.data.title, time: x.data.time, tag: x.data.cat})),
+  ...all('exam').filter(x => x.data.date === d).map(x => ({text: 'Examen: ' + subName(x.data.sub), time: x.data.time, tag: 'Examen'})),
+  ...all('task').filter(x => x.data.date === d).map(x => ({text: (x.data.done ? '✓ ' : '') + x.data.title, tag: 'Tarea'}))
+].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+
+function calView() {
+  day ||= today(); month ||= day.slice(0, 7);
+  const first = month + '-01', start = addDays(first, -weekday(first));
+  const cells = Array.from({length:42}, (_, i) => addDays(start, i));
+  const name = new Intl.DateTimeFormat('es-ES', {month:'long', year:'numeric', timeZone:'UTC'}).format(new Date(first));
+  return `<section class="wide"><div class="row"><button data-a="mprev" aria-label="Mes anterior">‹</button><h2 class="grow" style="text-align:center">${name}</h2><button data-a="mnext" aria-label="Mes siguiente">›</button></div>
+    <div class="cal">${['L','M','X','J','V','S','D'].map(l => `<b>${l}</b>`).join('')}${cells.map(d => { const e = entries(d); return `<button data-a="day" data-d="${d}" class="${d === day ? 'sel' : ''} ${d.startsWith(month) ? '' : 'out'} ${d === today() ? 'now' : ''}" aria-label="${es(d)}, ${e.length} elementos">${+d.slice(8)}${e.slice(0, 2).map(x => `<small class="${x.tag === 'Examen' ? 'ex' : ''}">${esc(x.text)}</small>`).join('')}${e.length > 2 ? `<small>+${e.length - 2}</small>` : ''}</button>`; }).join('')}</div></section>
+    <section class="wide"><h2>${es(day)}</h2><ul>${entries(day).map(x => `<li><span>${esc(x.time)} ${esc(x.text)} <small>${esc(x.tag)}</small></span>${x.id ? `<button data-a="delevent" data-id="${x.id}" aria-label="Eliminar evento">✕</button>` : ''}</li>`).join('') || '<li><small>Nada programado.</small></li>'}</ul>
+    <form id="newevent" class="row"><input class="grow" name="title" required placeholder="Nuevo evento" aria-label="Nuevo evento"><input type="time" name="time" aria-label="Hora" style="width:auto"><select name="cat" aria-label="Categoría">${['Clase','Prácticas','Estudio','Deporte','Cita','Plan personal','Cumpleaños','Otro'].map(c => `<option>${c}</option>`).join('')}</select><button class="main">Añadir</button></form></section>`;
+}
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const a = b.dataset.a, id = b.dataset.id, d = b.dataset.d;
+  if (a === 'habitos' || a === 'calendario') { view = a; render(); scrollTo(0, 0); }
+  if (a === 'hseed') HABITS.forEach(([k, name], i) => put('habit:' + k, 'habit', {name, order: i, weekly: k === 'colada'}));
+  if (a === 'check') put(`check:${id}:${d}`, 'check', {ok: !get(`check:${id}:${d}`).ok});
+  if (a === 'delhabit' && confirm('¿Eliminar este hábito?')) put(id, 'habit', items[id].data, true);
+  if (a === 'delevent' && confirm('¿Eliminar este evento?')) put(id, 'event', items[id].data, true);
+  if (a === 'day') { day = d; month = d.slice(0, 7); render(); }
+  if (a === 'mprev' || a === 'mnext') { month = addDays(month + '-15', a === 'mprev' ? -30 : 30).slice(0, 7); day = month + '-01'; render(); }
+});
+app.addEventListener('submit', e => {
+  const f = Object.fromEntries(new FormData(e.target));
+  if (e.target.id === 'newhabit') put(crypto.randomUUID(), 'habit', {name: f.name, weekly: !!f.weekly, order: Date.now()});
+  if (e.target.id === 'newevent') put(crypto.randomUUID(), 'event', {...f, date: day});
+});
+
 function render() {
   if (!user) return;
   const cfg = get('settings', {name:'Natalia', app:'My Life', water:2000, steps:10000, dark:false});
@@ -184,6 +249,7 @@ function render() {
     <div>${new Intl.DateTimeFormat('es-ES', {dateStyle:'full', timeZone:'Europe/Madrid'}).format(new Date())}</div>
     ${exams().find(x => days(x.data.date) >= 0) ? (x => `<div>Próximo examen: ${esc(subName(x.data.sub))}, en ${days(x.data.date)} días</div>`)(exams().find(x => days(x.data.date) >= 0)) : ''}
     <div class="row"><input id="intent" aria-label="Intención del día" placeholder="Mi intención para hoy" value="${esc(get('int:' + d).text)}"></div></header>
+  <section class="wide"><h2>Hoy en el calendario</h2><ul>${entries(d).map(x => `<li><span>${esc(x.time)} ${esc(x.text)} <small>${esc(x.tag)}</small></span></li>`).join('') || '<li><small>Nada programado.</small></li>'}</ul></section>
   <section><h2>Agua</h2><div class="glasses" aria-hidden="true">${Array.from({length:8}, (_, i) => `<i class="${i < full ? 'full' : ''}"></i>`).join('')}</div>
     <p>${ml} de ${cfg.water} ml</p><div class="row"><button class="main" data-a="water" data-ml="250">+250 ml</button><button class="main" data-a="water" data-ml="500">+500 ml</button><button data-a="unwater">Deshacer</button></div></section>
   <section><h2>Pasos</h2><progress max="${cfg.steps}" value="${steps || 0}"></progress><p>${steps === '' ? 'Sin registrar' : steps + ' pasos'} (objetivo ${cfg.steps})</p>
@@ -200,9 +266,9 @@ function render() {
     <label class="row"><input type="checkbox" name="dark" style="width:auto" ${cfg.dark ? 'checked' : ''}> Modo oscuro</label>
     <div class="row"><button class="main">Guardar cambios</button><button type="button" data-a="export">Exportar copia (JSON)</button><button type="button" data-a="out">Cerrar sesión</button></div></form></section>`;
   const left = $('.tabla')?.scrollLeft || 0;
-  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
+  app.innerHTML = `<main>${view === 'inicio' ? home : view === 'estudio' ? study() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : view === 'habitos' ? habitView() : view === 'calendario' ? calView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
   ${view !== 'pomodoro' && get('timer').phase ? `<button class="mini main" data-a="pomodoro" aria-label="Ver temporizador">⏱ <span class="clock2">${clock(remaining(get('timer')))}</span></button>` : ''}
-  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
+  <nav><button data-a="inicio" class="${view === 'inicio' ? 'main' : ''}">Mi día</button><button data-a="estudio" class="${view === 'estudio' ? 'main' : ''}">Estudio</button><button data-a="examenes" class="${view === 'examenes' ? 'main' : ''}">Exámenes</button><button data-a="pomodoro" class="${view === 'pomodoro' ? 'main' : ''}">Pomodoro</button><button data-a="habitos" class="${view === 'habitos' ? 'main' : ''}">Hábitos</button><button data-a="calendario" class="${view === 'calendario' ? 'main' : ''}">Calendario</button><button data-a="ajustes" class="${view === 'ajustes' ? 'main' : ''}">Ajustes</button></nav>`;
   if ($('.tabla')) $('.tabla').scrollLeft = left;
 }
 
