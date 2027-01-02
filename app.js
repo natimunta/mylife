@@ -101,12 +101,13 @@ const exams = () => all('exam').sort((a, b) => a.data.date.localeCompare(b.data.
 const subName = id => get(id).name || 'Sin asignatura';
 const opts = (list, sel, empty) => `<option value="">${empty}</option>` + list.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.data.name)}</option>`).join('');
 const logMinutes = logs => logs.reduce((a,l)=>a+(Number.isFinite(+l.data.min)?Math.max(0,+l.data.min):0),0);
-const hours = logs => { const m = Math.round(logMinutes(logs)); return `${Math.floor(m / 60)} h ${m % 60} min`; };
+const studyDuration = min => {const seconds=Math.max(0,Math.round((Number(min)||0)*60)),m=Math.floor(seconds/60),ss=seconds%60;return `${Math.floor(m/60)} h ${m%60} min${ss?' '+ss+' s':''}`;};
+const hours = logs => studyDuration(logMinutes(logs));
 const pomoSubject = id => id && items[id]?.kind === 'subject' && !items[id].deleted ? items[id] : null;
 const pomoTopic = (id,sub) => id && items[id]?.kind === 'topic' && !items[id].deleted && items[id].data.sub === sub ? items[id] : null;
 const pomoSubjectName = id => pomoSubject(id)?.data.name || (id ? 'Sin asignatura (antigua o eliminada)' : 'Sin asignatura');
 const pomoTopicName = (id,sub) => pomoTopic(id,sub)?.data.name || (id ? 'Tema antiguo o eliminado' : '');
-const pomoSource = l => l.data.source === 'timer' || l.id.startsWith('log:') || l.data.pomo ? (l.data.pomo?'Pomodoro completado':'Temporizador') : 'Registro manual';
+const pomoSource = l => l.data.source === 'stopwatch' ? 'Cronómetro' : l.data.source === 'timer' || l.id.startsWith('log:') || l.data.pomo ? (l.data.pomo?'Pomodoro completado':'Temporizador') : 'Registro manual';
 const pomoCount = n => n+' '+(n===1?'pomodoro':'pomodoros');
 const pomoEditKeep = '__keep_original_subject__';
 function pomoTopicOptions(sub,topic,keep=false){
@@ -114,11 +115,12 @@ function pomoTopicOptions(sub,topic,keep=false){
   return opts(topicsOf(sub),valid?topic:'','Sin tema')+(keep&&topic&&!valid?`<option value="${esc(topic)}" selected>Tema antiguo o eliminado (conservar)</option>`:'');
 }
 function pomoLogEditForm(r){
-  const a=r.data, valid=pomoSubject(a.sub), chosen=valid?a.sub:pomoEditKeep;
+  const a=r.data, valid=pomoSubject(a.sub), chosen=valid?a.sub:pomoEditKeep, precise=a.source==='stopwatch',seconds=Math.round((+a.min||0)*60);
   return `<form id="pomo-log-edit" class="pomo-edit" data-id="${esc(r.id)}">
     <h3>Editar sesión</h3><div class="pomo-edit-fields">
       <label>Fecha<input type="date" name="date" value="${esc(a.date)}" max="${today()}" required></label>
-      <label>Minutos<input type="number" name="min" value="${esc(a.min)}" min="1" step="1" required></label>
+      <label>Minutos totales<input type="number" name="min" value="${esc(precise?Math.floor(seconds/60):a.min)}" min="${precise?0:1}" step="1" required></label>
+      ${precise?`<label>Segundos<input type="number" name="sec" min="0" max="59" step="1" value="${seconds%60}" required></label>`:''}
       <label>Asignatura<select name="sub" id="pomo-edit-sub" required>${opts(all('subject'),chosen,'Elige una asignatura')}${valid?'':`<option value="${pomoEditKeep}" selected>Sin asignatura (conservar)</option>`}</select></label>
       <label>Tema<select name="topic" id="pomo-edit-topic">${pomoTopicOptions(a.sub,a.topic,true)}</select></label>
     </div><div class="row"><button type="submit" class="main">Guardar cambios</button><button type="button" data-a="pomo-edit-cancel">Cancelar</button></div>
@@ -143,6 +145,32 @@ function pomoRequireSubject(){
 }
 
 const remaining = t => t.end ? Math.max(0, t.end - Date.now()) : t.left || 0;
+const stopwatchState=()=>get('study-stopwatch');
+const stopwatchMs=(t=stopwatchState(),now=Date.now())=>Math.max(0,Number(t.elapsed)||0)+(t.runningSince?Math.max(0,now-t.runningSince):0);
+function stopwatchClock(ms){const n=Math.max(0,Math.floor(ms/1000));return [Math.floor(n/3600),Math.floor(n%3600/60),n%60].map(v=>String(v).padStart(2,'0')).join(':');}
+function stopwatchView(){
+  const t=stopwatchState(),active=!!t.session,running=!!t.runningSince;
+  return `<section class="study-clock-card stopwatch-card" style="text-align:center"><div class="study-clock-mode"><h2>Cronómetro</h2><small>Cuenta hacia delante</small></div>
+    <div class="stopwatch-clock">${stopwatchClock(stopwatchMs(t))}</div>
+    ${active?`<div class="pomo-current"><b>${esc(pomoSubjectName(t.sub))}</b> · ${esc(pomoTopicName(t.topic,t.sub)||'Sin tema')}<small>${running?'En marcha':'En pausa'}</small></div>`:'<small>Selecciona una asignatura y un tema para medir tu tiempo.</small>'}
+    <div class="row stopwatch-actions" style="justify-content:center">${active?`<button class="main" data-a="${running?'sw-pause':'sw-resume'}">${running?'Pausar':'Seguir'}</button><button data-a="sw-save">Terminar y guardar</button><button data-a="sw-discard">Descartar</button>`:'<button class="main" data-a="sw-start">Iniciar cronómetro</button>'}</div>
+  </section>`;
+}
+function topicTimeView(logs){
+  const groups=new Map();
+  logs.forEach(r=>{const t=pomoTopic(r.data.topic,r.data.sub);if(t){if(!groups.has(t.id))groups.set(t.id,{t,logs:[]});groups.get(t.id).logs.push(r);}});
+  const rows=[...groups.values()].sort((a,b)=>logMinutes(b.logs)-logMinutes(a.logs));
+  return `<section class="wide topic-time-card"><h2>Tiempo por tema</h2>${rows.length?`<div class="topic-time-list">${rows.map(({t,logs})=>`<div class="topic-time-row"><div><small>${esc(pomoSubjectName(t.data.sub))}</small><strong>${esc(t.data.name)}</strong></div><b>${hours(logs)}</b></div>`).join('')}</div>`:'<p class="pomo-empty">Cuando registres sesiones asociadas a temas, verás cuánto tiempo has dedicado a cada uno.</p>'}</section>`;
+}
+function stopwatchFinish(){
+  const t=stopwatchState();if(!t.session)return;
+  const seconds=Math.floor(stopwatchMs(t)/1000);
+  if(seconds<1)return alert('Todavía no ha transcurrido un segundo.');
+  const id='swlog:'+t.session;
+  if(!items[id])put(id,'log',{date:today(),min:seconds/60,pomo:false,sub:t.sub,topic:t.topic,source:'stopwatch'});
+  put('study-stopwatch','study-stopwatch',{});
+}
+
 const clock = ms => { const n = Math.ceil(ms / 1000); return `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; };
 
 function examView() {
@@ -161,20 +189,21 @@ function pomoView() {
   const logs = all('log'), d = today(), week = logs.filter(l => { const n = days(l.data.date); return n <= 0 && n > -7; });
   const idle = !t.phase, subjects = all('subject'), missing = logs.filter(l=>!pomoSubject(l.data.sub));
   if(psub&&!pomoSubject(psub)){psub='';ptopic='';}
-  return `<section class="wide" style="text-align:center"><h2>${t.phase === 'break' ? 'Descanso' : 'Concentración'}</h2>
+  return `<section class="study-clock-card countdown-card" style="text-align:center"><div class="study-clock-mode"><h2>${t.phase === 'break' ? 'Descanso' : 'Pomodoro'}</h2><small>Cuenta atrás</small></div>
     <div class="clock">${clock(idle ? cfg.focus * 60000 : remaining(t))}</div>
     ${t.phase==='focus'?`<div class="pomo-current"><b>${esc(pomoSubjectName(t.sub))}</b>${pomoTopicName(t.topic,t.sub)?' · '+esc(pomoTopicName(t.topic,t.sub)):''}</div>`:''}
     <div class="row" style="justify-content:center">${idle ? '<button class="main" data-a="pstart">Empezar</button>' : `<button class="main" data-a="${running ? 'ppause' : 'presume'}">${running ? 'Pausar' : 'Seguir'}</button>
       ${running || paused ? (t.phase === 'focus' ? '<button data-a="pend">Terminar y guardar</button>' : '') : ''}<button data-a="pcancel">${t.phase === 'break' ? 'Saltar descanso' : 'Descartar'}</button>`}</div></section>
+    ${stopwatchView()}
     <section><h2>Qué voy a estudiar</h2><div class="row"><select class="grow" id="psub" aria-label="Asignatura">${opts(all('subject'), psub, 'Asignatura')}</select>
       <select class="grow" id="ptopic" aria-label="Tema">${opts(topicsOf(psub), ptopic, 'Tema')}</select></div>
       <div class="row"><label>Estudio (min) <input type="number" min="1" max="180" id="pfocus" value="${cfg.focus}"></label><label>Descanso (min) <input type="number" min="1" max="60" id="prest" value="${cfg.rest}"></label></div>
-      <p><small>Selecciona una asignatura para empezar o sumar minutos. El tema es opcional.</small></p>
+      <p><small>Selecciona la asignatura antes de empezar. Para el cronómetro, elige también un tema.</small></p>
       <p><small>¿Has estudiado sin el temporizador? Apunta aquí los minutos para que sumen.</small></p><form id="manual" class="row"><input class="grow" type="number" min="1" step="1" name="min" required placeholder="Minutos estudiados" aria-label="Minutos estudiados sin temporizador"><button>Sumar</button></form></section>
     <section><h2>Horas de estudio</h2><div class="pomo-totals"><div><small>Hoy · ${pomoCount(logs.filter(l=>l.data.date===d&&l.data.pomo).length)}</small><strong>${hours(logs.filter(l=>l.data.date===d))}</strong></div><div><small>Últimos 7 días</small><strong>${hours(week)}</strong></div><div><small>Total</small><strong>${hours(logs)}</strong></div></div>
       <p class="pomo-breakdown-label">Por asignatura · total acumulado</p><ul>${subjects.map(x => `<li><span>${esc(x.data.name)}</span>${hours(logs.filter(l => l.data.sub === x.id))}</li>`).join('')}
       <li class="${missing.length?'pomo-unassigned-row':''}"><span>Sin asignatura</span><strong>${hours(missing)}</strong></li></ul>
-      ${missing.length?`<button type="button" class="pomo-review" data-a="pomo-show-unassigned">Revisar sesiones sin asignatura (${missing.length})</button>`:''}</section>`+pomoHistoryView(logs);
+      ${missing.length?`<button type="button" class="pomo-review" data-a="pomo-show-unassigned">Revisar sesiones sin asignatura (${missing.length})</button>`: ''}</section>`+topicTimeView(logs)+pomoHistoryView(logs);
 }
 
 const addLog = (id, min, pomo, sub, topic, source='manual') => put(id, 'log', {date: today(), min, pomo, sub, topic, source});
@@ -197,6 +226,8 @@ setInterval(() => {
   const t = get('timer'), ms = remaining(t);
   document.querySelectorAll('.clock').forEach(c => { if (t.phase) c.textContent = clock(ms); });
   document.querySelectorAll('.clock2').forEach(c => c.textContent = clock(ms));
+  const sw=stopwatchState();
+  document.querySelectorAll('.stopwatch-clock,.stopwatch-mini-clock').forEach(c=>c.textContent=stopwatchClock(stopwatchMs(sw)));
   if (!t.end || ms > 0) return;
   closing = true;
   beep();
@@ -221,6 +252,20 @@ app.addEventListener('click', e => {
       if(pomoEditing===r.id)pomoEditing='';put(r.id,'log',r.data,true);
     }
   }
+  const sw=stopwatchState();
+  if(a==='sw-start'){
+    if(sw.session)return;
+    if(t.phase)return alert('Termina el Pomodoro o salta el descanso antes de iniciar el cronómetro.');
+    if(!pomoRequireSubject())return;
+    if(!pomoTopic(ptopic,psub)){alert('Selecciona el tema que vas a estudiar.');$('#ptopic')?.focus?.();return;}
+    put('study-stopwatch','study-stopwatch',{session:crypto.randomUUID(),sub:psub,topic:ptopic,elapsed:0,runningSince:Date.now()});
+    return;
+  }
+  if(a==='sw-pause'&&sw.session&&sw.runningSince){put('study-stopwatch','study-stopwatch',{...sw,elapsed:stopwatchMs(sw),runningSince:null});return;}
+  if(a==='sw-resume'&&sw.session&&!sw.runningSince){if(t.phase)return alert('Termina el Pomodoro antes de seguir.');put('study-stopwatch','study-stopwatch',{...sw,runningSince:Date.now()});return;}
+  if(a==='sw-save'){stopwatchFinish();return;}
+  if(a==='sw-discard'&&sw.session){if(confirm('¿Descartar el tiempo de este cronómetro sin guardarlo?'))put('study-stopwatch','study-stopwatch',{});return;}
+  if((a==='pstart'||a==='presume')&&sw.session)return alert('Termina o descarta el cronómetro antes de activar el Pomodoro.');
   if(a==='pstart'&&!pomoRequireSubject())return;
   if (a === 'pstart' || a === 'presume') {
     audio ||= new AudioContext(); audio.resume();
@@ -254,8 +299,8 @@ app.addEventListener('submit', e => {
   if(e.target.id==='pomo-log-edit'){
     const r=items[e.target.dataset.id];
     if(!r||r.kind!=='log'||r.deleted)return;
-    const min=+f.min, keep=f.sub===pomoEditKeep&&!pomoSubject(r.data.sub);
-    if(!advValidDate(f.date)||f.date>today()||!Number.isSafeInteger(min)||min<1||(!keep&&!pomoSubject(f.sub)))return alert('Comprueba la fecha, los minutos y la asignatura.');
+    const precise=r.data.source==='stopwatch',whole=+f.min,sec=precise?+f.sec:0,min=whole+sec/60,keep=f.sub===pomoEditKeep&&!pomoSubject(r.data.sub);
+    if(!advValidDate(f.date)||f.date>today()||!Number.isSafeInteger(whole)||whole<0||!Number.isSafeInteger(sec)||sec<0||sec>59||min<=0||(!precise&&whole<1)||(!keep&&!pomoSubject(f.sub)))return alert('Comprueba la fecha, la duración y la asignatura.');
     const sub=keep?r.data.sub:f.sub;
     const topic=pomoTopic(f.topic,sub)?f.topic:sub===r.data.sub&&f.topic===r.data.topic?r.data.topic:'';
     pomoEditing='';put(r.id,'log',{...r.data,date:f.date,min,sub,topic});
@@ -274,7 +319,7 @@ function automaticHabit(h,d) {
   if (h.id === 'habit:pasos') return (get('steps:' + d).n || 0) >= cfg.steps;
   if (h.id === 'habit:estudio') return ['log','clinical','test','review','attempt'].some(k => all(k).some(l => l.data.date === d));
   if (h.id === 'habit:leer') return all('reading').some(l => l.data.date === d && ((+l.data.pages || 0) > 0 || (+l.data.min || 0) > 0));
-  if (h.id === 'habit:deporte') return [...all('run'), ...all('gym')].some(x => x.data.date === d);
+  if (h.id === 'habit:deporte') return [...all('run'), ...all('gym'), ...all('bike')].some(x => x.data.date === d);
   if (h.id === 'habit:versiculo' || h.id === 'habit:acto') return all('diary').some(x => x.data.date === d && x.data.type === (h.id === 'habit:acto' ? 'acto' : 'biblia'));
   return false;
 }
@@ -311,6 +356,7 @@ const entries = d => [
   ...all('exam').filter(x => x.data.date === d).map(x => ({text: 'Examen: ' + subName(x.data.sub), time: x.data.time, tag: 'Examen'})),
   ...all('race').filter(x => x.data.date === d).map(x => ({text: x.data.name, tag: 'Carrera'})),
   ...all('run').filter(x => x.data.date === d).map(x => ({text: 'Running ' + x.data.km + ' km', tag: 'Deporte'})),
+  ...all('bike').filter(x=>x.data.date===d).map(x=>({text:'Bicicleta estática · '+studyDuration(x.data.min),tag:'Deporte'})),
   ...all('task').filter(x => x.data.date === d).map(x => ({text: (x.data.done ? '✓ ' : '') + x.data.title, tag: 'Tarea',time:x.data.time,taskId:x.id}))
 ].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
 
@@ -342,7 +388,7 @@ app.addEventListener('submit', e => {
   if (e.target.id === 'newevent') put(crypto.randomUUID(), 'event', {...f, date: day});
 });
 
-let gymEx = '', runEditId = '', runPBEdit = '';
+let gymEx = '', runEditId = '', runPBEdit = '', bikeEditId = '';
 const RUN_PB_DISTANCES=[['1k','1 km',1],['5k','5 km',5],['10k','10 km',10],['half','Media maratón',21.1],['marathon','Maratón',42.2],['longest','Mayor distancia',null]];
 const RUN_TYPES=['Running normal','Tirada larga','Series','Carrera','Otro'];
 const runPBId=k=>'run-pb:'+k;
@@ -393,6 +439,20 @@ const km = list => list.reduce((a, r) => a + r.data.km, 0).toFixed(1).replace('.
 const pace = (min, k) => { const t = Math.round(min * 60 / k); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} min/km`; };
 const del = (id, label = 'Eliminar') => `<button data-a="delsport" data-id="${id}" aria-label="${label}">✕</button>`;
 
+const BIKE_EFFORT=['','Suave','Moderado','Intenso'];
+function bikeView(){
+  const date=today(),sessions=byDate('bike'),r=items[bikeEditId],editing=r?.kind==='bike'&&!r.deleted, f=editing?r.data:{};
+  const periods=[['Semana',addDays(date,-weekday(date))],['Mes',date.slice(0,7)+'-01'],['Año',date.slice(0,4)+'-01-01']];
+  const summary=periods.map(([label,from])=>{const list=sessions.filter(x=>x.data.date>=from&&x.data.date<=date),dist=list.filter(x=>x.data.km!==''&&x.data.km!==null&&x.data.km!==undefined);return `<div><small>${label}</small><strong>${studyDuration(sum(list,'min'))}</strong><small>${dist.length?decimalES(sum(dist,'km'))+' km registrados':list.length?'Sin km registrados':'0 sesiones'}</small></div>`;}).join('');
+  return `<section class="wide bike-card" id="bike-form-section"><h2>Bicicleta estática</h2><div class="bike-summary">${summary}</div>
+    <div class="bike-layout"><div><h3>${editing?'Editar sesión':'Registrar sesión'}</h3><form id="bike-form" data-id="${editing?esc(r.id):''}"><div class="bike-fields">
+      <label>Fecha<input type="date" name="date" max="${date}" value="${esc(f.date||date)}" required></label>
+      <label>Minutos<input type="number" name="min" min="1" step="1" placeholder="30" value="${esc(f.min??'')}" required></label>
+      <label>Kilómetros (opcional)<input type="number" name="km" min="0" step="0.01" value="${esc(f.km??'')}" placeholder="Ej. 10"></label>
+      <label>Intensidad (opcional)<select name="effort">${BIKE_EFFORT.map(v=>`<option value="${v}" ${(f.effort||'')===v?'selected':''}>${v||'Sin indicar'}</option>`).join('')}</select></label>
+    </div><label>Nota (opcional)<input name="note" value="${esc(f.note||'')}" placeholder="Resistencia, sensaciones..."></label><div class="row"><button class="main">${editing?'Guardar cambios':'Guardar sesión'}</button>${editing?'<button type="button" data-a="bike-edit-cancel">Cancelar</button>':''}</div></form></div>
+    <div><h3>Historial de bicicleta</h3>${sessions.length?`<div class="bike-history">${sessions.map(x=>`<article class="bike-session"><div><small>${es(x.data.date)}${x.data.effort?' · '+esc(x.data.effort):''}</small><b>${studyDuration(x.data.min)}${x.data.km!==''&&x.data.km!==null&&x.data.km!==undefined?' · '+decimalES(+x.data.km)+' km':''}</b>${x.data.note?`<small>${esc(x.data.note)}</small>`:''}</div><div class="row"><button data-a="bike-edit" data-id="${esc(x.id)}">Editar</button><button class="pomo-delete" data-a="bike-delete" data-id="${esc(x.id)}">Eliminar</button></div></article>`).join('')}</div>`:'<p class="pomo-empty">Todavía no has registrado sesiones.</p>'}</div></div></section>`;
+}
 function sportView() {
   const runs = byDate('run'), sets = byDate('gym'), t = today(), mon = addDays(t, -weekday(t));
   const since = d => runs.filter(r => r.data.date >= d && r.data.date <= t);
@@ -410,6 +470,7 @@ function sportView() {
     <ul>${mine.map(x => `<li><span>${esc(x.data.ex)} <small>${esc(x.data.sets)}</small></span>${del(x.id)}</li>`).join('')}</ul>
     ${mine.length ? '<button data-a="saveroutine">Guardar lo de hoy como rutina</button>' : ''}
     <ul>${sets.filter(x => x.data.date < t).slice(0, 8).map(x => `<li><span>${es(x.data.date)} ${esc(x.data.ex)} <small>${esc(x.data.sets)}</small></span>${del(x.id)}</li>`).join('')}</ul></section>
+  ${bikeView()}
   ${runPBView(runs)}
   <section><h2>Próximas carreras</h2><form id="newrace" class="row"><input class="grow" name="name" required placeholder="Nombre" aria-label="Nombre"><input class="grow" type="date" name="date" required aria-label="Fecha"><input class="grow" name="goal" placeholder="Distancia y objetivo" aria-label="Distancia y objetivo"><button class="main">Añadir</button></form>
     <ul>${all('race').sort((a, b) => a.data.date.localeCompare(b.data.date)).map(r => `<li><span>${esc(r.data.name)} <small>${es(r.data.date)} ${esc(r.data.goal)}${days(r.data.date) >= 0 ? `, faltan ${days(r.data.date)} días` : ''}</small></span>${del(r.id)}</li>`).join('')}</ul></section>`;
@@ -425,6 +486,9 @@ app.addEventListener('click', e => {
   if(a==='run-pb-delete'){const m=runPBManual(b.dataset.k);if(m&&confirm('¿Quitar la marca manual? Las carreras registradas no se modificarán.')){runPBEdit='';put(m.id,m.kind,m.data,true);}}
   if(a==='run-edit'&&r?.kind==='run'&&!r.deleted){runEditId=r.id;runPBEdit='';render();$('#running-form')?.scrollIntoView?.({block:'start',behavior:'smooth'});}
   if(a==='run-edit-cancel'){runEditId='';render();}
+  if(a==='bike-edit'&&r?.kind==='bike'&&!r.deleted){bikeEditId=r.id;render();$('#bike-form')?.scrollIntoView?.({behavior:'smooth',block:'nearest'});}
+  if(a==='bike-edit-cancel'){bikeEditId='';render();}
+  if(a==='bike-delete'&&r?.kind==='bike'&&!r.deleted&&confirm('¿Eliminar esta sesión de bicicleta?')){if(bikeEditId===r.id)bikeEditId='';put(r.id,'bike',r.data,true);}
 
   if (a === 'delsport' && r&&!r.deleted&&confirm('¿Eliminar?')) {if(runEditId===r.id)runEditId='';put(r.id, r.kind, r.data, true);}
   if (a === 'routine') { routineName = r.data.name; render(); }
@@ -454,6 +518,12 @@ app.addEventListener('submit', e => {
       data.seconds=total;
     }
     runPBEdit='';put(runPBId(k),'run-pb',data);
+  }
+  if(e.target.id==='bike-form'){
+    const id=e.target.dataset.id||'',r=id?items[id]:null,km=f.km===''?'':+f.km,min=+f.min;
+    if(id&&(!r||r.kind!=='bike'||r.deleted))return alert('Esta sesión ya no está disponible.');
+    if(!advValidDate(f.date)||f.date>today()||!Number.isSafeInteger(min)||min<1||(km!==''&&(!Number.isFinite(km)||km<0))||!BIKE_EFFORT.includes(f.effort||''))return alert('Comprueba la fecha, los minutos y los kilómetros.');
+    bikeEditId='';put(id||crypto.randomUUID(),'bike',{...(r?.data||{}),date:f.date,min,km,effort:f.effort||'',note:(f.note||'').trim()});
   }
   if (e.target.id === 'newgym') { gymEx = ''; put(crypto.randomUUID(), 'gym', {date: today(), ex: f.ex.trim(), sets: f.sets}); }
   if (e.target.id === 'newrace') put(crypto.randomUUID(), 'race', f);
@@ -832,7 +902,7 @@ const advMonday=d=>addDays(d,-weekday(d));
 const advWithin=(d,a,b)=>typeof d==='string'&&d>=a&&d<=b&&advValidDate(d);
 const advDateLabel=d=>d&&advValidDate(d)?es(d):'Sin fecha';
 const advNumber=(v)=>Number.isFinite(+v)?+v:0;
-const advMinText=n=>{const m=Math.round(n);return `${Math.floor(m/60)} h ${m%60} min`;};
+const advMinText=n=>studyDuration(n);
 const advRecent=kind=>all(kind).sort((a,b)=>(b.data.date||'').localeCompare(a.data.date||'')||(b.updated_at||'').localeCompare(a.updated_at||''));
 const advValidRecord=(id,kind)=>items[id]&&!items[id].deleted&&items[id].kind===kind?items[id]:null;
 const advChoice=(name,values,selected,empty='')=>`<select name="${name}">${empty?`<option value="">${esc(empty)}</option>`:''}${values.map(v=>`<option ${v===selected?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
@@ -903,19 +973,19 @@ function advStatsRange(){const d=today();if(statsPeriod==='day')return [d,d];if(
 const advCountDays=rs=>new Set(rs.map(x=>x.data.date)).size;
 function advBars(title,rows,fmt=(n)=>decimalES(n),tone='rose'){const max=Math.max(1,...rows.map(x=>x.value));return `<div class="chart-block"><h3>${esc(title)}</h3>${rows.some(x=>x.value>0)?`<div class="chart-bars">${rows.map(x=>`<div class="chart-row"><span>${esc(x.label)}</span><div class="chart-track"><div class="chart-fill tone-${tone}" style="width:${100*x.value/max}%"></div></div><b>${esc(fmt(x.value))}</b></div>`).join('')}</div>`:advEmpty('Sin registros en este periodo.')}</div>`;}
 function advSeries(rs,key,a,b){const len=Math.round((Date.parse(b)-Date.parse(a))/864e5)+1,vals=new Map();if(len<=31){for(let i=0;i<len;i++){const d=addDays(a,i);vals.set(d,0);}}else{let d=a.slice(0,7)+'-01';while(d<=b&&vals.size<62){vals.set(d.slice(0,7),0);const [y,m]=d.split('-').map(Number);d=new Date(Date.UTC(y,m,1)).toISOString().slice(0,10);}}rs.forEach(r=>{const k=len<=31?r.data.date:r.data.date.slice(0,7);if(vals.has(k))vals.set(k,vals.get(k)+(key?advNumber(r.data[key]):1));});return [...vals].map(([k,value])=>({label:len<=31?k.slice(8)+'/'+k.slice(5,7):k.slice(5,7)+'/'+k.slice(0,4),value}));}
-function advHabitDates(h){const out=new Set(),prefix='check:'+h.id+':';all('check').forEach(r=>{if(r.id.startsWith(prefix)&&r.data.ok)out.add(r.id.slice(-10));});const add=rs=>rs.forEach(r=>{if(advValidDate(r.data.date))out.add(r.data.date);});const cfg=settingsOf();if(h.id==='habit:agua'){const map=new Map();all('water').forEach(x=>map.set(x.data.date,(map.get(x.data.date)||0)+advNumber(x.data.ml)));map.forEach((v,d)=>{if(v>=cfg.water)out.add(d);});}if(h.id==='habit:pasos')all('steps').forEach(x=>{if(+x.data.n>=cfg.steps)out.add(x.id.slice(-10));});if(h.id==='habit:estudio')add([...all('log'),...all('clinical'),...all('test'),...all('review'),...all('attempt')]);if(h.id==='habit:leer')add(all('reading').filter(x=>+x.data.pages>0||+x.data.min>0));if(h.id==='habit:deporte')add([...all('run'),...all('gym')]);if(h.id==='habit:versiculo'||h.id==='habit:acto')add(all('diary').filter(x=>x.data.type===(h.id==='habit:acto'?'acto':'biblia')));return out;}
-function statsView(){const [a,b]=advStatsRange(),inPeriod=r=>advWithin(r.data.date,a,b),logs=all('log').filter(inPeriod),tests=all('test').filter(inPeriod),revs=all('review').filter(inPeriod),attempts=all('attempt').filter(inPeriod),runs=all('run').filter(inPeriod),gym=all('gym').filter(inPeriod),reading=all('reading').filter(inPeriod),practices=all('clinical').filter(inPeriod),drives=all('driving').filter(inPeriod),diaries=all('diary').filter(inPeriod),tasks=all('task'),completed=tasks.filter(x=>x.data.done&&advWithin(x.data.doneOn,a,b)),due=tasks.filter(x=>!x.data.done&&advWithin(x.data.date,a,b)),subjects=all('subject'),topics=all('topic'),dt=all('water').filter(inPeriod),waterDays=advCountDays(dt),stepRecords=all('steps').filter(x=>advWithin(x.id.slice(-10),a,b)),distance=sum(runs,'km'),mins=sum(logs,'min'),totalDays=Math.round((Date.parse(b)-Date.parse(a))/864e5)+1;const score=tests.length?tests.reduce((acc,r)=>acc+advScore(r.data),0)/tests.length:null;const phaseCounts=PHASES.map(p=>({label:p,value:topics.filter(t=>{if(p==='Test'||p==='Repaso'){const k=p==='Test'?'test':'review';return advWithin(t.data.phases?.[p],a,b)||all(k).some(x=>x.data.topic===t.id&&inPeriod(x));}return advWithin(t.data.phases?.[p],a,b);}).length}));
+function advHabitDates(h){const out=new Set(),prefix='check:'+h.id+':';all('check').forEach(r=>{if(r.id.startsWith(prefix)&&r.data.ok)out.add(r.id.slice(-10));});const add=rs=>rs.forEach(r=>{if(advValidDate(r.data.date))out.add(r.data.date);});const cfg=settingsOf();if(h.id==='habit:agua'){const map=new Map();all('water').forEach(x=>map.set(x.data.date,(map.get(x.data.date)||0)+advNumber(x.data.ml)));map.forEach((v,d)=>{if(v>=cfg.water)out.add(d);});}if(h.id==='habit:pasos')all('steps').forEach(x=>{if(+x.data.n>=cfg.steps)out.add(x.id.slice(-10));});if(h.id==='habit:estudio')add([...all('log'),...all('clinical'),...all('test'),...all('review'),...all('attempt')]);if(h.id==='habit:leer')add(all('reading').filter(x=>+x.data.pages>0||+x.data.min>0));if(h.id==='habit:deporte')add([...all('run'),...all('gym'),...all('bike')]);if(h.id==='habit:versiculo'||h.id==='habit:acto')add(all('diary').filter(x=>x.data.type===(h.id==='habit:acto'?'acto':'biblia')));return out;}
+function statsView(){const [a,b]=advStatsRange(),inPeriod=r=>advWithin(r.data.date,a,b),logs=all('log').filter(inPeriod),tests=all('test').filter(inPeriod),revs=all('review').filter(inPeriod),attempts=all('attempt').filter(inPeriod),runs=all('run').filter(inPeriod),gym=all('gym').filter(inPeriod),bike=all('bike').filter(inPeriod),reading=all('reading').filter(inPeriod),practices=all('clinical').filter(inPeriod),drives=all('driving').filter(inPeriod),diaries=all('diary').filter(inPeriod),tasks=all('task'),completed=tasks.filter(x=>x.data.done&&advWithin(x.data.doneOn,a,b)),due=tasks.filter(x=>!x.data.done&&advWithin(x.data.date,a,b)),subjects=all('subject'),topics=all('topic'),dt=all('water').filter(inPeriod),waterDays=advCountDays(dt),stepRecords=all('steps').filter(x=>advWithin(x.id.slice(-10),a,b)),distance=sum(runs,'km'),mins=sum(logs,'min'),totalDays=Math.round((Date.parse(b)-Date.parse(a))/864e5)+1;const score=tests.length?tests.reduce((acc,r)=>acc+advScore(r.data),0)/tests.length:null;const phaseCounts=PHASES.map(p=>({label:p,value:topics.filter(t=>{if(p==='Test'||p==='Repaso'){const k=p==='Test'?'test':'review';return advWithin(t.data.phases?.[p],a,b)||all(k).some(x=>x.data.topic===t.id&&inPeriod(x));}return advWithin(t.data.phases?.[p],a,b);}).length}));
 const subjectRows=subjects.map(s=>({label:s.data.name,value:sum(logs.filter(l=>l.data.sub===s.id),'min')}));const other=sum(logs.filter(l=>!subjects.some(s=>s.id===l.data.sub)),'min');if(other)subjectRows.push({label:'Sin asignatura',value:other});
 return `<section class="wide hero-panel stats-hero"><div><h2>Estadísticas</h2><p>${advDateLabel(a)} – ${advDateLabel(b)} · Datos reales de tus registros</p></div><div class="hero-number">${advCountDays(logs)}<small>días de estudio con tiempo</small></div></section><section class="wide">${advTabs([['day','Hoy'],['week','Semana'],['month','Mes'],['quarter','Trimestre'],['year','Año'],['custom','Personalizado']],statsPeriod,'adv-stats-period')}${statsPeriod==='custom'?`<form id="adv-stats-range" class="row"><label class="grow">Desde<input type="date" name="from" value="${a}" max="${today()}" required></label><label class="grow">Hasta<input type="date" name="to" value="${b}" max="${today()}" required></label><button class="main">Aplicar</button></form>`:''}</section>
 <section class="wide"><h2>Estudio</h2><div class="metric-grid">${advMetric('Tiempo de estudio',advMinText(mins),'Sesiones registradas','lilac')}${advMetric('Pomodoros',logs.filter(l=>l.data.pomo).length,'Completados','rose')}</div></section><section>${advBars('Tiempo de estudio por asignatura',subjectRows,advMinText,'lilac')}</section><section>${advBars('Evolución del estudio',advSeries(logs,'min',a,b),advMinText,'rose')}</section><section class="wide">${advBars('Temas con fases completadas en el periodo',phaseCounts,n=>n+' temas','mint')}</section>
 <section class="wide"><h2>Hábitos y organización</h2><div class="metric-grid">${advMetric('Tareas completadas',completed.length,'Por fecha de finalización','rose')}${advMetric('Pendientes con fecha',due.length,'Fechas del periodo','lilac')}${advMetric('Agua media',waterDays?decimalES(sum(dt,'ml')/waterDays/1000)+' L':'—',waterDays?`${waterDays} días con registros`:'Sin registros','blue')}${advMetric('Pasos medios',stepRecords.length?decimalES(Math.round(sum(stepRecords,'n')/stepRecords.length)):'—',stepRecords.length?`${stepRecords.length} días con registros`:'Sin registros','mint')}</div>
 <div class="chart-block"><h3>Constancia en hábitos</h3>${all('habit').length?`<div class="habit-summary">${all('habit').sort((x,y)=>x.data.order-y.data.order).map(h=>{const dates=[...advHabitDates(h)].filter(d=>advWithin(d,a,b)),n=h.data.weekly?new Set(dates.map(advMonday)).size:dates.length,den=h.data.weekly?Math.ceil((totalDays+weekday(a))/7):totalDays;return `<div class="chart-row"><span>${esc(h.data.name)}</span><progress max="${Math.max(1,den)}" value="${n}" aria-label="${n} de ${den}"></progress><b>${n}/${den} ${h.data.weekly?'sem.':'días'}</b></div>`;}).join('')}</div><small>Recuento de días o semanas del intervalo con el hábito marcado o respaldado por registros, no una valoración de tu esfuerzo. Los días sin registros no se distinguen de los no completados en esta versión.</small>`:advEmpty('Configura tus hábitos para ver su seguimiento.')}</div></section>
-<section class="wide"><h2>Deporte</h2><div class="metric-grid">${advMetric('Running',decimalES(distance)+' km',runs.length+' sesiones','mint')}${advMetric('Tiempo corriendo',advMinText(sum(runs,'min')),'','rose')}${advMetric('Ritmo medio',distance>0?pace(sum(runs,'min'),distance):'—','Global, ponderado por distancia','blue')}${advMetric('Días de gimnasio',advCountDays(gym),gym.length+' ejercicios registrados','lilac')}</div></section><section>${advBars('Kilómetros por fecha',advSeries(runs,'km',a,b),v=>decimalES(v)+' km','mint')}</section><section>${advBars('Ejercicios de gimnasio registrados',advSeries(gym,null,a,b),v=>v+' ej.','lilac')}</section>
+<section class="wide"><h2>Deporte</h2><div class="metric-grid">${advMetric('Running',decimalES(distance)+' km',runs.length+' sesiones','mint')}${advMetric('Tiempo corriendo',advMinText(sum(runs,'min')),'','rose')}${advMetric('Ritmo medio',distance>0?pace(sum(runs,'min'),distance):'—','Global, ponderado por distancia','blue')}${advMetric('Días de gimnasio',advCountDays(gym),gym.length+' ejercicios registrados','lilac')}${advMetric('Bicicleta estática',studyDuration(sum(bike,'min')),bike.length+' sesiones','blue')}${advMetric('Distancia en bicicleta',bike.some(r=>r.data.km!==''&&r.data.km!=null)?decimalES(sum(bike,'km'))+' km':'—','Kilómetros registrados','mint')}</div></section><section>${advBars('Kilómetros por fecha',advSeries(runs,'km',a,b),v=>decimalES(v)+' km','mint')}</section><section>${advBars('Ejercicios de gimnasio registrados',advSeries(gym,null,a,b),v=>v+' ej.','lilac')}</section>
 <section class="wide"><h2>Vida personal</h2><div class="metric-grid">${advMetric('Libros terminados',all('book').filter(x=>x.data.status==='Terminado'&&advWithin(x.data.finish,a,b)).length,'','peach')}${advMetric('Páginas leídas',sum(reading,'pages'),advMinText(sum(reading,'min')),'rose')}${advMetric('Prácticas clínicas',practices.length,advCountDays(practices)+' días','blue')}${advMetric('Conducción',advCountDays(drives)+' días',advMinText(sum(drives,'min')),'mint')}${advMetric('Reflexiones bíblicas',diaries.filter(x=>x.data.type==='biblia').length,'','lilac')}${advMetric('Buenos actos',diaries.filter(x=>x.data.type==='acto').length,'','peach')}</div></section><section class="wide"><h2>Objetivos · estado actual</h2>${all('goal').length?all('goal').map(g=>{const st=g.data.steps||[];return `<div class="chart-row"><span>${esc(g.data.name)}</span><progress max="${Math.max(1,st.length)}" value="${st.filter(x=>x.ok).length}"></progress><b>${st.filter(x=>x.ok).length}/${st.length}</b></div>`;}).join(''):advEmpty('Todavía no tienes objetivos configurados.')}</section>`;}
 
 // Apartados y acciones de navegación.
 const ADV_NAV=[['inicio','Mi día','⌂'],['estudio','Estudio','◇'],['tareas','Tareas','✓'],['calendario','Calendario','▦'],['examenes','Exámenes','▤'],['pomodoro','Pomodoro','◷'],['deporte','Deporte','↗'],['objetivos','Objetivos','◎'],['diario','Personal','♡'],['estadisticas','Estadísticas','▥'],['ajustes','Ajustes','⚙']];
-function advancedNav(cfg){return `<nav class="app-nav"><div class="nav-brand"><img class="brand-mark planner-brand-mark" src="planner-icon-192.png" alt=""><div><b>${esc(cfg.app)}</b><small>${esc(cfg.name)} · v4.7</small></div></div><div class="nav-primary">${ADV_NAV.slice(0,5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}<button class="nav-link mobile-more ${ADV_NAV.slice(5).some(x=>x[0]===view)?'main':''}" data-a="adv-nav-more" aria-expanded="${navMore}"><span class="nav-icon" aria-hidden="true">···</span><span>Más</span></button></div><div class="nav-secondary ${navMore?'nav-open':''}">${ADV_NAV.slice(5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}</div></nav>`;}
+function advancedNav(cfg){return `<nav class="app-nav"><div class="nav-brand"><img class="brand-mark planner-brand-mark" src="planner-icon-192.png" alt=""><div><b>${esc(cfg.app)}</b><small>${esc(cfg.name)} · v4.8</small></div></div><div class="nav-primary">${ADV_NAV.slice(0,5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}<button class="nav-link mobile-more ${ADV_NAV.slice(5).some(x=>x[0]===view)?'main':''}" data-a="adv-nav-more" aria-expanded="${navMore}"><span class="nav-icon" aria-hidden="true">···</span><span>Más</span></button></div><div class="nav-secondary ${navMore?'nav-open':''}">${ADV_NAV.slice(5).map(([v,n,i])=>`<button data-a="${v}" class="nav-link ${view===v?'main':''}" aria-current="${view===v?'page':'false'}"><span class="nav-icon" aria-hidden="true">${i}</span><span>${n}</span></button>`).join('')}</div></nav>`;}
 function advOpenStudy(tab,topic=''){studyTab=tab;view='estudio';if(topic){const t=advValidRecord(topic,'topic');advDraft=t?{sub:t.data.sub,topic:t.id}:{};}else advDraft={};advEdit={};render();scrollTo(0,0);}
 app.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,k=b.dataset.k,r=items[b.dataset.id];if(ADV_NAV.some(x=>x[0]===a)&&navMore){navMore=false;render();}if(a==='adv-nav-more'){navMore=!navMore;render();return;}if(a==='tareas'||a==='estadisticas'){view=a;render();scrollTo(0,0);return;}if(a==='adv-task-period'){taskPeriod=k;render();return;}if(a==='adv-task-edit'&&r?.kind==='task'&&!r.deleted){taskEditId=r.id;view='tareas';render();$('#adv-task-form')?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-task-cancel'){taskEditId='';render();return;}if(a==='adv-task-tomorrow'&&r?.kind==='task'&&!r.deleted){put(r.id,'task',{...r.data,date:addDays(today(),1)});return;}if(a==='adv-subtask'&&r?.kind==='task'&&!r.deleted){const i=+b.dataset.i,st=(r.data.subtasks||[]).map((x,j)=>i===j?{...x,done:!x.done}:x);put(r.id,'task',{...r.data,subtasks:st});return;}if(a==='adv-study-tab'){studyTab=k;advDraft=sub?{sub}:{};advEdit={};render();return;}if(a==='adv-study-open'){advOpenStudy(k);return;}if(a==='adv-topic-test'){advOpenStudy('tests',b.dataset.id);return;}if(a==='adv-topic-question'){advOpenStudy('questions',b.dataset.id);return;}if(a==='adv-review-topic'){advOpenStudy('reviews',b.dataset.id);$('#adv-review-form')?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-record-edit'&&r&&!r.deleted&&['test','question','review'].includes(r.kind)){advEdit[r.kind]=r.id;render();$(`#adv-${r.kind}-form`)?.scrollIntoView({block:'start',behavior:'smooth'});return;}if(a==='adv-record-cancel'){delete advEdit[b.dataset.kind];render();return;}if(a==='adv-record-delete'&&r&&!r.deleted&&['test','question','review'].includes(r.kind)&&confirm('¿Eliminar este registro?')){delete advEdit[r.kind];put(r.id,r.kind,r.data,true);return;}if(a==='adv-question-master'&&r?.kind==='question'&&!r.deleted){put(r.id,'question',{...r.data,mastered:!r.data.mastered});return;}if(a==='adv-quiz-start'){const ids=advQuestionList().filter(advCanQuiz).map(q=>q.id);for(let i=ids.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[ids[i],ids[j]]=[ids[j],ids[i]];}if(ids.length){quiz={ids,index:0,correct:0,answered:0,result:null};render();scrollTo(0,0);}return;}if(a==='adv-quiz-close'){quiz=null;render();return;}if(a==='adv-quiz-next'&&quiz){const q=advValidRecord(quiz.ids[quiz.index],'question');if(quiz.result||!q||!advCanQuiz(q)){quiz.index++;quiz.result=null;render();}return;}if(a==='adv-quiz-answer'&&quiz&&!quiz.result){const q=advValidRecord(quiz.ids[quiz.index],'question'),chosen=b.dataset.key;if(!q||!advCanQuiz(q)||!advQuestionOptions(q).some(o=>o.key===chosen))return;const ok=chosen===q.data.correct;quiz.result={id:q.id,chosen,correct:q.data.correct,ok};quiz.answered++;if(ok)quiz.correct++;put(crypto.randomUUID(),'attempt',{date:today(),question:q.id,sub:q.data.sub,topic:q.data.topic,chosen,correct:q.data.correct,ok});return;}if(a==='adv-calendar-mode'){calendarMode=k;render();return;}if(a==='adv-calendar-today'){day=today();month=day.slice(0,7);render();return;}if(a==='adv-calendar-prev'||a==='adv-calendar-next'){day=addDays(day||today(),(a==='adv-calendar-prev'?-1:1)*(calendarMode==='week'?7:1));month=day.slice(0,7);render();return;}if(a==='adv-calendar-day'||a==='adv-calendar-add'){day=b.dataset.d;month=day.slice(0,7);render();if(a==='adv-calendar-add')$('#newevent')?.scrollIntoView({block:'center',behavior:'smooth'});return;}if(a==='adv-stats-period'){statsPeriod=k;render();return;}});
 app.addEventListener('change',e=>{const el=e.target;if(el.dataset?.advSubject!==undefined){const t=el.form?.querySelector('[data-adv-topic]');if(t)t.innerHTML=opts(topicsOf(el.value),'',t.required?'Seleccionar tema':'Asignatura completa');return;}if(el.id==='adv-task-cat'){taskCat=el.value;render();}if(el.id==='adv-task-search'){taskSearch=el.value;render();}if(el.id==='adv-q-sub'){questionFilter.sub=el.value;questionFilter.topic='';render();}if(el.id==='adv-q-topic'){questionFilter.topic=el.value;render();}if(el.id==='adv-q-mode'){questionFilter.mode=el.value;render();}if(el.id==='adv-q-search'){questionFilter.search=el.value;render();}});
@@ -932,7 +1002,7 @@ function sectionHero(v){
     examenes:{title:'Exámenes',sub:upcoming.length?`Próximo: ${subName(upcoming[0].data.sub)} · ${days(upcoming[0].data.date)===0?'hoy':days(upcoming[0].data.date)===1?'mañana':days(upcoming[0].data.date)+' días'}`:'Organiza tus próximas fechas',value:upcoming.length,label:'próximos',tone:'exam',icon:'▤'},
     pomodoro:{title:'Pomodoro',sub:`${hours(all('log').filter(l=>l.data.date===d))} de estudio hoy`,value:all('log').filter(l=>l.data.date===d&&l.data.pomo).length,label:'pomodoros hoy',tone:'focus',icon:'◷'},
     calendario:{title:'Calendario',sub:new Intl.DateTimeFormat('es-ES',{dateStyle:'full',timeZone:'UTC'}).format(new Date(day||d)),value:entries(day||d).length,label:'en el día seleccionado',tone:'calendar',icon:'▦'},
-    deporte:{title:'Deporte',sub:`Running y gimnasio · ${new Set(all('gym').filter(week).map(x=>x.data.date)).size} días de gym esta semana`,value:decimalES(sum(all('run').filter(week),'km'))+' km',label:'esta semana',tone:'sport',icon:'↗'},
+    deporte:{title:'Deporte',sub:`Running, gimnasio y bicicleta · ${all('bike').filter(week).length} sesiones de bici esta semana`,value:decimalES(sum(all('run').filter(week),'km'))+' km',label:'esta semana',tone:'sport',icon:'↗'},
     objetivos:{title:`Objetivos de ${currentYear()}`,sub:'Tus metas y los pasos para alcanzarlas',value:goals.length,label:'objetivos',tone:'goals',icon:'◎'},
     habitos:{title:'Mis hábitos',sub:'Constancia diaria y seguimiento semanal',value:`${doneToday}/${daily.length}`,label:'completados hoy',tone:'habits',icon:'✿'},
     ajustes:{title:'Ajustes',sub:'Tu perfil, preferencias y copia de seguridad',value:'',label:'',tone:'settings',icon:'⚙'}
@@ -988,7 +1058,7 @@ function render() {
   <section class="wide"><h2>Cuenta y copia de seguridad</h2><p>Exporta una copia de tus registros o cierra la sesión cuando lo necesites. La copia contiene datos personales; no la compartas.</p><div class="row"><button type="button" data-a="export">Exportar copia (JSON)</button><button type="button" data-a="out">Cerrar sesión</button></div></section>`;
   const left = $('.tabla')?.scrollLeft || 0;
   app.innerHTML = `<main data-view="${view}">${sectionHero(view)}${view === 'inicio' ? home : view === 'estudio' ? studyHub() : view === 'examenes' ? examView() : view === 'pomodoro' ? pomoView() : view === 'habitos' ? habitView() : view === 'calendario' ? calendarHub() : view === 'deporte' ? sportView() : view === 'objetivos' ? goalView() : view === 'diario' ? personalView() : view === 'tareas' ? tasksView() : view === 'estadisticas' ? statsView() : settings}<small class="wide" role="status">${pend ? pend + ' cambios pendientes. ' : ''}${status}</small></main>
-  ${view !== 'pomodoro' && get('timer').phase ? `<button class="mini main" data-a="pomodoro" aria-label="Ver temporizador">⏱ <span class="clock2">${clock(remaining(get('timer')))}</span></button>` : ''}
+  ${view !== 'pomodoro' && stopwatchState().session ? `<button class="mini main" data-a="pomodoro" aria-label="Ver cronómetro">⏱ <span class="stopwatch-mini-clock">${stopwatchClock(stopwatchMs())}</span></button>` : view !== 'pomodoro' && get('timer').phase ? `<button class="mini main" data-a="pomodoro" aria-label="Ver temporizador">⏱ <span class="clock2">${clock(remaining(get('timer')))}</span></button>` : ''}
   ${advancedNav(cfg)}`;
   if ($('.tabla')) $('.tabla').scrollLeft = left;
   bibleLoadVisible();

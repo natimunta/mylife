@@ -1,6 +1,6 @@
-/* Natalia's Planner 4.7 — actualización en red y respaldo sin conexión.
+/* Natalia's Planner 4.8 — actualización en red y respaldo sin conexión.
    Solo guarda recursos estáticos, nunca peticiones de Supabase ni datos de usuario. */
-const CACHE = 'mylife-static-v4.7-20270101';
+const CACHE = 'mylife-static-v4.8-20270101';
 const SCOPE = new URL(self.registration.scope);
 const SHELL = ['index.html', 'app.js', 'styles.css', 'config.js', 'planner.webmanifest', 'planner-icon-192.png', 'planner-icon-512.png', 'planner-favicon.png', 'planner-apple-touch.png', 'planner-maskable-512.png', 'favicon.ico'];
 const STATIC = new Set([...SHELL, 'manifest.webmanifest', 'manifest.json',
